@@ -1,18 +1,29 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, ArrowLeft, Boxes, Copy, ExternalLink, ImagePlus, PackageX, Plus, Search, ShoppingBag, Star, Trash2, X } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Boxes, Copy, ExternalLink, ImagePlus, PackageX, Plus, Search, Shirt, ShoppingBag, Smartphone, Star, Trash2, X } from "lucide-react";
 import { apiRequest } from "@/shared/api";
 import { compressImage } from "@/shared/compressImage";
-import { SIZE_PRESETS, formatFcfa, shopImageUrl } from "@/shared/shop";
+import { CAPACITY_PRESETS, SIZE_PRESETS, SPEC_SUGGESTIONS, formatFcfa, shopImageUrl, type ProductKind, type ProductSpec } from "@/shared/shop";
 import type { Notify } from "./ShopAdmin";
 import { Metric, Switch } from "./ShopAdminUi";
+
+export interface AdminVariant {
+  id: string;
+  color: string;
+  size: string;
+  stock: number;
+  /** Prix saisi pour cette version ; null : prix de l'article. */
+  ownPriceFcfa?: number | null;
+}
 
 export interface AdminProduct {
   id: string;
   categoryId: string | null;
   name: string;
   description: string;
+  kind?: ProductKind;
+  specs?: ProductSpec[];
   priceFcfa: number;
   promoPriceFcfa: number | null;
   promoEndsAt: string | null;
@@ -22,7 +33,7 @@ export interface AdminProduct {
   isActive: boolean;
   position: number;
   images: string[];
-  variants: Array<{ id: string; color: string; size: string; stock: number }>;
+  variants: AdminVariant[];
 }
 
 export interface AdminCatalog {
@@ -44,6 +55,7 @@ interface Draft {
   name: string;
   description: string;
   categoryId: string;
+  kind: ProductKind;
   price: string;
   promoPrice: string;
   promoEndsAt: string;
@@ -54,13 +66,51 @@ interface Draft {
   sizes: string[];
   /** Stock par « couleur|taille ». */
   stock: Record<string, string>;
+  /** Prix propre à une capacité (électronique) ; vide : prix de l'article. */
+  prices: Record<string, string>;
+  specs: ProductSpec[];
 }
+
+/** Caractéristiques préparées quand la gérante choisit « Électronique » : elle n'a plus qu'à remplir. */
+const STARTER_SPECS = ["Marque", "Modèle", "Stockage", "Mémoire vive (RAM)", "Écran", "Batterie", "État", "Garantie"];
+
+/** Exemple affiché dans la case vide, pour chaque caractéristique proposée. */
+const SPEC_PLACEHOLDERS: Record<string, string> = {
+  Marque: "Apple, Samsung, HP…",
+  Modèle: "iPhone 13, Galaxy S23…",
+  Stockage: "128 Go",
+  "Mémoire vive (RAM)": "8 Go",
+  Écran: "6,1 pouces OLED",
+  Processeur: "Apple A15, Intel Core i5…",
+  Batterie: "3 240 mAh · santé 92 %",
+  "Appareil photo": "12 Mpx + 12 Mpx",
+  Système: "iOS 17, Android 14, Windows 11…",
+  Réseau: "4G, 5G, double SIM…",
+  État: "Neuf, reconditionné, occasion",
+  Garantie: "6 mois",
+  Matière: "Cuir véritable",
+  Doublure: "Textile",
+  Semelle: "Caoutchouc antidérapant",
+  Entretien: "Lavage à 30 °C",
+};
 
 const stockKey = (color: string, size: string) => `${color}|${size}`;
 const totalStock = (p: AdminProduct) => p.variants.reduce((sum, v) => sum + Math.max(0, v.stock), 0);
 const isOut = (p: AdminProduct) => totalStock(p) === 0;
 const isLow = (p: AdminProduct) => !isOut(p) && p.variants.some((v) => v.stock <= LOW_STOCK);
-const effectivePrice = (p: AdminProduct) => (p.promoActive && p.promoPriceFcfa !== null ? p.promoPriceFcfa : p.priceFcfa);
+
+/** Prix payé pour une version, comme l'API le calcule : la promo garde le même pourcentage. */
+function versionPrice(p: AdminProduct, v: AdminVariant): number {
+  const own = v.ownPriceFcfa ?? null;
+  const promo = p.promoActive && p.promoPriceFcfa !== null && p.priceFcfa > 0 ? p.promoPriceFcfa : null;
+  if (own === null) return promo ?? p.priceFcfa;
+  if (promo === null) return own;
+  return Math.min(own, Math.round((own * promo) / p.priceFcfa));
+}
+const effectivePrice = (p: AdminProduct) =>
+  p.variants.length ? Math.min(...p.variants.map((v) => versionPrice(p, v))) : p.promoActive && p.promoPriceFcfa !== null ? p.promoPriceFcfa : p.priceFcfa;
+const variablePrice = (p: AdminProduct) => new Set(p.variants.map((v) => versionPrice(p, v))).size > 1;
+const stockValue = (p: AdminProduct) => p.variants.reduce((sum, v) => sum + Math.max(0, v.stock) * versionPrice(p, v), 0);
 
 function toDraft(p: AdminProduct | null): Draft {
   if (!p) {
@@ -69,6 +119,7 @@ function toDraft(p: AdminProduct | null): Draft {
       name: "",
       description: "",
       categoryId: "",
+      kind: "FASHION",
       price: "",
       promoPrice: "",
       promoEndsAt: "",
@@ -78,13 +129,20 @@ function toDraft(p: AdminProduct | null): Draft {
       colors: [],
       sizes: [],
       stock: { [stockKey("", "")]: "0" },
+      prices: {},
+      specs: [],
     };
+  }
+  const prices: Record<string, string> = {};
+  for (const v of p.variants) {
+    if (v.size && v.ownPriceFcfa !== null && v.ownPriceFcfa !== undefined && !(v.size in prices)) prices[v.size] = String(v.ownPriceFcfa);
   }
   return {
     id: p.id,
     name: p.name,
     description: p.description,
     categoryId: p.categoryId || "",
+    kind: p.kind || "FASHION",
     price: String(p.priceFcfa),
     promoPrice: p.promoPriceFcfa === null ? "" : String(p.promoPriceFcfa),
     promoEndsAt: p.promoEndsAt || "",
@@ -94,6 +152,8 @@ function toDraft(p: AdminProduct | null): Draft {
     colors: [...new Set(p.variants.map((v) => v.color).filter(Boolean))],
     sizes: [...new Set(p.variants.map((v) => v.size).filter(Boolean))],
     stock: Object.fromEntries(p.variants.map((v) => [stockKey(v.color, v.size), String(v.stock)])),
+    prices,
+    specs: (p.specs || []).map((s) => ({ ...s })),
   };
 }
 
@@ -124,7 +184,7 @@ export function ShopProducts({
       low: catalog.products.filter(isLow).length,
       hidden: catalog.products.length - active.length,
       pieces: active.reduce((sum, p) => sum + totalStock(p), 0),
-      value: active.reduce((sum, p) => sum + totalStock(p) * effectivePrice(p), 0),
+      value: active.reduce((sum, p) => sum + stockValue(p), 0),
     };
   }, [catalog.products]);
 
@@ -270,8 +330,8 @@ export function ShopProducts({
                     <strong>{p.name}</strong>
                     <span className="sa-muted">{categoryName(p.categoryId)}</span>
                     <span className="sp-card-price">
-                      {formatFcfa(effectivePrice(p))}
-                      {discount > 0 && <s>{formatFcfa(p.priceFcfa)}</s>}
+                      {variablePrice(p) ? `Dès ${formatFcfa(effectivePrice(p))}` : formatFcfa(effectivePrice(p))}
+                      {discount > 0 && !variablePrice(p) && <s>{formatFcfa(p.priceFcfa)}</s>}
                     </span>
                     <span className={`sp-card-stock ${stock === 0 ? "out" : ""}`}>
                       {stock} pièce{stock > 1 ? "s" : ""}
@@ -338,6 +398,8 @@ function ProductEditor({
   const fileInput = useRef<HTMLInputElement | null>(null);
 
   const update = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }));
+  const electronics = draft.kind === "ELECTRONICS";
+  const sizeWord = electronics ? "capacité" : "taille";
   const rows = draft.colors.length ? draft.colors : [""];
   const cols = draft.sizes.length ? draft.sizes : [""];
   const dirty = JSON.stringify(draft) !== JSON.stringify(saved) || pending.length > 0;
@@ -389,6 +451,27 @@ function ProductEditor({
     setRangeFrom("");
     setRangeTo("");
   };
+  const removeSize = (size: string) => {
+    const prices = { ...draft.prices };
+    delete prices[size];
+    update({ sizes: draft.sizes.filter((x) => x !== size), prices });
+  };
+
+  const setKind = (kind: ProductKind) => {
+    if (kind === draft.kind) return;
+    const meaningful = draft.specs.filter((s) => s.label.trim() || s.value.trim());
+    // Passage à l'électronique : les caractéristiques courantes sont prêtes à remplir.
+    const specs = kind === "ELECTRONICS" && meaningful.length === 0 ? STARTER_SPECS.map((label) => ({ label, value: "" })) : draft.specs;
+    update({ kind, specs });
+  };
+
+  const updateSpec = (index: number, patch: Partial<ProductSpec>) =>
+    update({ specs: draft.specs.map((s, i) => (i === index ? { ...s, ...patch } : s)) });
+  const removeSpec = (index: number) => update({ specs: draft.specs.filter((_, i) => i !== index) });
+  const addSpec = (label = "") => update({ specs: [...draft.specs, { label, value: "" }] });
+  const usedSpecLabels = new Set(draft.specs.map((s) => s.label.trim().toLowerCase()));
+  const specSuggestions = SPEC_SUGGESTIONS[draft.kind].filter((label) => !usedSpecLabels.has(label.toLowerCase()));
+
   const applyFill = () => {
     if (fillAll === "") return;
     const value = String(Math.max(0, Math.floor(Number(fillAll) || 0)));
@@ -437,19 +520,40 @@ function ProductEditor({
       notify(promoError, "Prix", "error");
       return;
     }
+    const specs = draft.specs.map((s) => ({ label: s.label.trim(), value: s.value.trim() }));
+    if (specs.some((s) => s.value && !s.label)) {
+      notify("Donnez un nom à chaque caractéristique remplie (ex. Écran, Batterie).", "Caractéristiques", "error");
+      return;
+    }
+    // Une capacité sans prix propre suit le prix de l'article.
+    const versionPrices = new Map<string, number>();
+    if (electronics) {
+      for (const size of draft.sizes) {
+        const raw = (draft.prices[size] || "").trim();
+        if (raw) versionPrices.set(size, Math.round(Number(raw)));
+      }
+    }
     // Une case qu'elle n'a pas touchée garde le stock du moment : une commande passée entre-temps n'est pas effacée.
     const live = new Map((product?.variants || []).map((v) => [stockKey(v.color, v.size), v.stock]));
     const variants = rows.flatMap((color) =>
       cols.map((size) => {
         const key = stockKey(color, size);
         const untouched = (draft.stock[key] ?? "0") === (saved.stock[key] ?? "0");
-        return { color, size, stock: untouched && live.has(key) ? Math.max(0, live.get(key)!) : cell(color, size) };
+        return {
+          color,
+          size,
+          stock: untouched && live.has(key) ? Math.max(0, live.get(key)!) : cell(color, size),
+          priceFcfa: versionPrices.get(size) ?? null,
+        };
       })
     );
     const body = {
       name: draft.name.trim(),
       description: draft.description.trim(),
       categoryId: draft.categoryId || null,
+      kind: draft.kind,
+      // Les lignes laissées vides (caractéristiques proposées non remplies) ne sont pas enregistrées.
+      specs: specs.filter((s) => s.label && s.value),
       priceFcfa: Math.round(price),
       promoPriceFcfa: promo === null ? null : Math.round(promo),
       promoEndsAt: draft.promoEndsAt || null,
@@ -470,6 +574,8 @@ function ProductEditor({
         ...draft,
         id: draft.id || result.id || null,
         stock: Object.fromEntries(variants.map((v) => [stockKey(v.color, v.size), String(v.stock)])),
+        prices: Object.fromEntries([...versionPrices].map(([size, value]) => [size, String(value)])),
+        specs: body.specs,
       };
       setDraft(next);
       setSaved(next);
@@ -513,10 +619,41 @@ function ProductEditor({
         <div className="sp-col">
           <section className="sa-card">
             <h3>Informations</h3>
+            <div className="sa-field">
+              <span>Type d&apos;article</span>
+              <div className="sp-kinds" role="radiogroup" aria-label="Type d'article">
+                {(
+                  [
+                    { id: "FASHION", icon: Shirt, title: "Mode", sub: "Chaussures, sacs, vêtements" },
+                    { id: "ELECTRONICS", icon: Smartphone, title: "Électronique", sub: "Téléphones, ordinateurs, tablettes…" },
+                  ] as Array<{ id: ProductKind; icon: typeof Shirt; title: string; sub: string }>
+                ).map((k) => (
+                  <button
+                    key={k.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={draft.kind === k.id}
+                    className={`sp-kind ${draft.kind === k.id ? "active" : ""}`}
+                    onClick={() => setKind(k.id)}
+                  >
+                    <k.icon size={18} />
+                    <span>
+                      <strong>{k.title}</strong>
+                      <small>{k.sub}</small>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
             <div className="sa-grid2">
               <label className="sa-field">
                 <span>Nom de l&apos;article</span>
-                <input className="input-clean" value={draft.name} onChange={(e) => update({ name: e.target.value })} placeholder="Ex. Escarpin verni" />
+                <input
+                  className="input-clean"
+                  value={draft.name}
+                  onChange={(e) => update({ name: e.target.value })}
+                  placeholder={electronics ? "Ex. iPhone 13" : "Ex. Escarpin verni"}
+                />
               </label>
               <label className="sa-field">
                 <span>Catégorie</span>
@@ -537,9 +674,62 @@ function ProductEditor({
                 rows={3}
                 value={draft.description}
                 onChange={(e) => update({ description: e.target.value })}
-                placeholder="Matière, coupe, conseils de taille…"
+                placeholder={electronics ? "État, accessoires fournis (chargeur, boîte…), garantie…" : "Matière, coupe, conseils de taille…"}
               />
             </label>
+          </section>
+
+          <section className="sa-card">
+            <div className="sa-card-head">
+              <h3>{electronics ? "Caractéristiques techniques" : "Caractéristiques"}</h3>
+              {!electronics && <span className="sa-muted">Facultatif</span>}
+            </div>
+            {draft.specs.length > 0 && (
+              <div className="sp-specs">
+                {draft.specs.map((spec, index) => (
+                  <div key={index} className="sp-spec-row">
+                    <input
+                      className="input-clean"
+                      value={spec.label}
+                      onChange={(e) => updateSpec(index, { label: e.target.value })}
+                      placeholder="Nom (ex. Écran)"
+                      maxLength={40}
+                      aria-label={`Nom de la caractéristique ${index + 1}`}
+                    />
+                    <input
+                      className="input-clean"
+                      value={spec.value}
+                      onChange={(e) => updateSpec(index, { value: e.target.value })}
+                      placeholder={spec.label ? SPEC_PLACEHOLDERS[spec.label] || "Valeur" : "Valeur (ex. 6,1 pouces)"}
+                      maxLength={160}
+                      aria-label={`Valeur de ${spec.label || `la caractéristique ${index + 1}`}`}
+                    />
+                    <button type="button" className="sp-spec-remove" onClick={() => removeSpec(index)} aria-label={`Retirer ${spec.label || "cette ligne"}`}>
+                      <X size={14} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+            {specSuggestions.length > 0 && (
+              <div className="sp-presets">
+                {specSuggestions.map((label) => (
+                  <button key={label} type="button" className="sa-chip" onClick={() => addSpec(label)}>
+                    + {label}
+                  </button>
+                ))}
+              </div>
+            )}
+            <div>
+              <button type="button" className="sa-btn soft" onClick={() => addSpec()}>
+                <Plus size={15} /> Ajouter une caractéristique
+              </button>
+            </div>
+            <p className="sa-hint">
+              {electronics
+                ? "Affichées en tableau sur la fiche de l'article. Les lignes laissées vides ne sont pas publiées."
+                : "Matière, semelle… Affichées en tableau sur la fiche de l'article."}
+            </p>
           </section>
 
           <section className="sa-card">
@@ -549,7 +739,7 @@ function ProductEditor({
             </div>
             <div className="sa-grid2">
               <label className="sa-field">
-                <span>Prix (FCFA)</span>
+                <span>{electronics && draft.sizes.length > 0 ? "Prix de base (FCFA)" : "Prix (FCFA)"}</span>
                 <input className="input-clean" inputMode="numeric" value={draft.price} onChange={(e) => update({ price: e.target.value.replace(/[^\d]/g, "") })} />
               </label>
               <label className="sa-field">
@@ -575,33 +765,36 @@ function ProductEditor({
 
           <section className="sa-card">
             <div className="sa-card-head">
-              <h3>Tailles, couleurs et stock</h3>
+              <h3>{electronics ? "Capacités, couleurs et stock" : "Tailles, couleurs et stock"}</h3>
               <span className="sa-status">{total} pièce{total > 1 ? "s" : ""}</span>
             </div>
             <div className="sp-presets">
-              {SIZE_PRESETS.filter((p) => p.sizes.length > 0).map((preset) => (
+              {(electronics ? CAPACITY_PRESETS : SIZE_PRESETS.filter((p) => p.sizes.length > 0)).map((preset) => (
                 <button key={preset.id} type="button" className="sa-chip" onClick={() => addSizes(preset.sizes)}>
                   + {preset.label}
                 </button>
               ))}
             </div>
             <div className="sp-adders">
-              <div className="sa-field">
-                <span>Pointures, de… à…</span>
-                <div className="sp-inline">
-                  <input className="input-clean" inputMode="numeric" placeholder="36" value={rangeFrom} onChange={(e) => setRangeFrom(e.target.value)} aria-label="Première pointure" />
-                  <input className="input-clean" inputMode="numeric" placeholder="41" value={rangeTo} onChange={(e) => setRangeTo(e.target.value)} aria-label="Dernière pointure" />
-                  <button type="button" className="sa-btn soft" onClick={addRange} aria-label="Ajouter les pointures">
-                    <Plus size={15} />
-                  </button>
+              {!electronics && (
+                <div className="sa-field">
+                  <span>Pointures, de… à…</span>
+                  <div className="sp-inline">
+                    <input className="input-clean" inputMode="numeric" placeholder="36" value={rangeFrom} onChange={(e) => setRangeFrom(e.target.value)} aria-label="Première pointure" />
+                    <input className="input-clean" inputMode="numeric" placeholder="41" value={rangeTo} onChange={(e) => setRangeTo(e.target.value)} aria-label="Dernière pointure" />
+                    <button type="button" className="sa-btn soft" onClick={addRange} aria-label="Ajouter les pointures">
+                      <Plus size={15} />
+                    </button>
+                  </div>
                 </div>
-              </div>
+              )}
               <div className="sa-field">
-                <span>Autre taille</span>
+                <span>{electronics ? "Autre capacité" : "Autre taille"}</span>
                 <div className="sp-inline">
                   <input
                     className="input-clean"
-                    placeholder="XL, Unique…"
+                    placeholder={electronics ? "128 Go, 8 Go / 256 Go…" : "XL, Unique…"}
+                    maxLength={40}
                     value={sizeInput}
                     onChange={(e) => setSizeInput(e.target.value)}
                     onKeyDown={(e) => {
@@ -612,7 +805,7 @@ function ProductEditor({
                       }
                     }}
                   />
-                  <button type="button" className="sa-btn soft" aria-label="Ajouter la taille" onClick={() => { addSizes([sizeInput]); setSizeInput(""); }}>
+                  <button type="button" className="sa-btn soft" aria-label={`Ajouter la ${sizeWord}`} onClick={() => { addSizes([sizeInput]); setSizeInput(""); }}>
                     <Plus size={15} />
                   </button>
                 </div>
@@ -642,7 +835,7 @@ function ProductEditor({
             {(draft.sizes.length > 0 || draft.colors.length > 0) && (
               <div className="sp-tags">
                 {draft.sizes.map((s) => (
-                  <button key={`s-${s}`} type="button" className="sp-tag" title="Retirer cette taille" onClick={() => update({ sizes: draft.sizes.filter((x) => x !== s) })}>
+                  <button key={`s-${s}`} type="button" className="sp-tag" title={`Retirer cette ${sizeWord}`} onClick={() => removeSize(s)}>
                     {s} <X size={12} />
                   </button>
                 ))}
@@ -664,6 +857,24 @@ function ProductEditor({
                     ))}
                     {cols.length > 1 && <th className="sp-total-col">Total</th>}
                   </tr>
+                  {electronics && draft.sizes.length > 0 && (
+                    <tr className="sp-price-row">
+                      <th>Prix (FCFA)</th>
+                      {cols.map((size) => (
+                        <td key={size}>
+                          <input
+                            className="input-clean sp-price-input"
+                            inputMode="numeric"
+                            placeholder={draft.price || "Prix"}
+                            value={draft.prices[size] ?? ""}
+                            onChange={(e) => update({ prices: { ...draft.prices, [size]: e.target.value.replace(/[^\d]/g, "") } })}
+                            aria-label={`Prix ${size}`}
+                          />
+                        </td>
+                      ))}
+                      {cols.length > 1 && <td />}
+                    </tr>
+                  )}
                 </thead>
                 <tbody>
                   {rows.map((color) => (
@@ -701,7 +912,15 @@ function ProductEditor({
                 </button>
               </div>
             )}
-            <p className="sa-hint">0 = épuisée : la taille reste visible, grisée. Le stock baisse à chaque commande et revient si elle est annulée.</p>
+            {electronics && draft.sizes.length > 0 && (
+              <p className="sa-hint">
+                Prix par capacité : laissez vide pour garder le prix de base{draft.price ? ` (${formatFcfa(Number(draft.price))})` : ""}. Une promo baisse toutes
+                les capacités du même pourcentage.
+              </p>
+            )}
+            <p className="sa-hint">
+              0 = épuisée : la {sizeWord} reste visible, grisée. Le stock baisse à chaque commande et revient si elle est annulée.
+            </p>
           </section>
         </div>
 
@@ -871,6 +1090,19 @@ const PRODUCT_STYLES = `
   .sp-stock-input.zero { background: #FBEAEA; color: #A12B2B; }
   .sp-stock-input.low { background: #FBF6EC; }
   .sp-total-col { text-align: center; font-weight: 800; font-size: 0.86rem; color: #6B5844; padding: 0 6px; }
+  .sp-price-input { width: 96px; text-align: center; font-weight: 700; }
+  .sp-price-row th { text-align: left; }
+  .sp-kinds { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px; }
+  .sp-kind { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid #EFE6D9; border-radius: 14px; background: #FFFFFF; color: #3A2A21; font: inherit; text-align: left; cursor: pointer; transition: border-color 0.15s ease, background 0.15s ease; }
+  .sp-kind:hover { border-color: #D9CBB8; }
+  .sp-kind.active { border-color: #3A2A21; background: #FBF6EC; }
+  .sp-kind span { display: grid; gap: 1px; }
+  .sp-kind strong { font-size: 0.9rem; }
+  .sp-kind small { font-size: 0.76rem; color: var(--text-muted); }
+  .sp-specs { display: grid; gap: 8px; }
+  .sp-spec-row { display: grid; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr) 34px; gap: 6px; align-items: center; }
+  .sp-spec-remove { width: 34px; height: 34px; border: 0; border-radius: 50%; background: #F3EBDF; color: #6B5844; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+  .sp-spec-remove:hover { background: #FBEAEA; color: #A12B2B; }
   .sp-fill { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 0.8rem; font-weight: 700; color: var(--text-secondary); }
   .sp-fill .input-clean { width: 72px; text-align: center; }
 

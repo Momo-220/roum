@@ -10,7 +10,8 @@ import type { Env, UserSession } from "../types";
  * Roum Boutique.
  *
  * Le client paie par Wave, Orange Money ou compte Maroc (aucune API : il envoie sa preuve),
- * la gérante vérifie puis confirme. Le stock est tenu par taille et couleur ; il est retiré
+ * la gérante vérifie puis confirme. Le stock est tenu par taille (ou capacité, pour l'électronique)
+ * et couleur, avec un prix propre possible par version ; il est retiré
  * à la commande et rendu si elle est annulée. La livraison est soit au prix fixé par la boutique
  * pour une ville, soit calculée sur la grille Roum Transit selon le pays de départ et le poids.
  */
@@ -56,6 +57,9 @@ const NEXT_STATUSES: Record<OrderStatus, OrderStatus[]> = {
   CANCELLED: [],
 };
 
+export const PRODUCT_KINDS = ["FASHION", "ELECTRONICS"] as const;
+type ProductKind = (typeof PRODUCT_KINDS)[number];
+
 interface ProductRow {
   id: string;
   category_id: string | null;
@@ -69,6 +73,8 @@ interface ProductRow {
   is_active: number;
   position: number;
   created_at: string;
+  kind?: ProductKind | null;
+  specs_json?: string | null;
 }
 
 interface VariantRow {
@@ -77,6 +83,27 @@ interface VariantRow {
   color: string;
   size: string;
   stock: number;
+  /** Prix propre à cette version ; null : prix de l'article. */
+  price_fcfa: number | null;
+}
+
+export interface ProductSpec {
+  label: string;
+  value: string;
+}
+
+/** Caractéristiques enregistrées en JSON : une valeur abîmée donne une liste vide plutôt qu'une erreur. */
+export function parseSpecs(json: string | null | undefined): ProductSpec[] {
+  if (!json) return [];
+  try {
+    const parsed = JSON.parse(json);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((s) => s && typeof s.label === "string" && typeof s.value === "string")
+      .map((s) => ({ label: s.label, value: s.value }));
+  } catch {
+    return [];
+  }
 }
 
 interface OrderRow {
@@ -117,8 +144,28 @@ function promoIsActive(p: Pick<ProductRow, "price_fcfa" | "promo_price_fcfa" | "
   return Number.isNaN(end) || end >= now;
 }
 
-function effectivePrice(p: ProductRow): number {
-  return promoIsActive(p) ? (p.promo_price_fcfa as number) : p.price_fcfa;
+/**
+ * Prix normal et prix payé d'une version.
+ * Une version sans prix propre suit le prix de l'article. La promotion de l'article garde le même
+ * pourcentage sur les versions à prix propre (ex. -10 % sur le 128 Go comme sur le 256 Go).
+ */
+export function variantPricing(
+  p: Pick<ProductRow, "price_fcfa" | "promo_price_fcfa" | "promo_ends_at">,
+  variantPrice: number | null | undefined,
+  now = Date.now()
+): { normal: number; promo: number | null } {
+  const own = variantPrice === null || variantPrice === undefined ? null : variantPrice;
+  const normal = own ?? p.price_fcfa;
+  if (!promoIsActive(p, now)) return { normal, promo: null };
+  const promoBase = p.promo_price_fcfa as number;
+  if (own === null) return { normal, promo: promoBase };
+  const promo = Math.round((own * promoBase) / p.price_fcfa);
+  return { normal, promo: promo < normal ? promo : null };
+}
+
+function unitPrice(p: ProductRow, variantPrice: number | null | undefined): number {
+  const { normal, promo } = variantPricing(p, variantPrice);
+  return promo ?? normal;
 }
 
 function toPublicProduct(p: ProductRow, variants: VariantRow[], imageIds: string[]) {
@@ -128,12 +175,24 @@ function toPublicProduct(p: ProductRow, variants: VariantRow[], imageIds: string
     categoryId: p.category_id,
     name: p.name,
     description: p.description,
+    kind: (p.kind || "FASHION") as ProductKind,
+    specs: parseSpecs(p.specs_json),
     priceFcfa: p.price_fcfa,
     promoPriceFcfa: promo ? p.promo_price_fcfa : null,
     promoEndsAt: promo ? p.promo_ends_at : null,
     originCountry: p.origin_country,
     images: imageIds,
-    variants: variants.map((v) => ({ id: v.id, color: v.color, size: v.size, stock: Math.max(0, v.stock) })),
+    variants: variants.map((v) => {
+      const pricing = variantPricing(p, v.price_fcfa);
+      return {
+        id: v.id,
+        color: v.color,
+        size: v.size,
+        stock: Math.max(0, v.stock),
+        priceFcfa: pricing.normal,
+        promoPriceFcfa: pricing.promo,
+      };
+    }),
     createdAt: p.created_at,
   };
 }
@@ -190,7 +249,7 @@ async function loadCatalog(db: D1Database, includeInactive: boolean) {
          ORDER BY p.position, p.created_at DESC`
       )
       .all<ProductRow>(),
-    db.prepare(`SELECT id, product_id, color, size, stock FROM shop_variants ORDER BY rowid`).all<VariantRow>(),
+    db.prepare(`SELECT id, product_id, color, size, stock, price_fcfa FROM shop_variants ORDER BY rowid`).all<VariantRow>(),
     db
       .prepare(`SELECT id, product_id FROM shop_product_images ORDER BY position, created_at`)
       .all<{ id: string; product_id: string }>(),
@@ -343,13 +402,13 @@ async function loadCartLines(db: D1Database, items: Array<{ variantId: string; q
   const ids = [...quantities.keys()];
   const { results } = await db
     .prepare(
-      `SELECT v.id AS variant_id, v.color, v.size, v.stock, p.*
+      `SELECT v.id AS variant_id, v.color, v.size, v.stock, v.price_fcfa AS variant_price_fcfa, p.*
        FROM shop_variants v JOIN shop_products p ON p.id = v.product_id
        LEFT JOIN shop_categories c ON c.id = p.category_id
        WHERE v.id IN (${placeholders(ids.length)}) AND p.is_active = 1 AND (p.category_id IS NULL OR c.is_active = 1)`
     )
     .bind(...ids)
-    .all<ProductRow & { variant_id: string; color: string; size: string; stock: number }>();
+    .all<ProductRow & { variant_id: string; color: string; size: string; stock: number; variant_price_fcfa: number | null }>();
 
   const byId = new Map(results.map((r) => [r.variant_id, r]));
   const missing = ids.filter((id) => !byId.has(id));
@@ -489,7 +548,7 @@ shopPublicRouter.post("/orders", zValidator("json", orderSchema), async (c) => {
   const delivery = options.find((o) => o.id === body.deliveryOptionId);
   if (!delivery) return c.json({ error: "Ce mode de livraison n'est pas disponible pour cette destination." }, 400);
 
-  const itemsFcfa = lines.reduce((sum, l) => sum + effectivePrice(l.product) * l.quantity, 0);
+  const itemsFcfa = lines.reduce((sum, l) => sum + unitPrice(l.product, l.variant.variant_price_fcfa) * l.quantity, 0);
   const orderId = crypto.randomUUID();
   const reference = `RB-${formatReferencePeriod(new Date())}-${generateReferenceSuffix()}`;
   const accessKey = newAccessKey();
@@ -521,7 +580,7 @@ shopPublicRouter.post("/orders", zValidator("json", orderSchema), async (c) => {
       ),
   ];
   for (const line of lines) {
-    const unit = effectivePrice(line.product);
+    const unit = unitPrice(line.product, line.variant.variant_price_fcfa);
     statements.push(
       db
         .prepare(
@@ -695,6 +754,14 @@ shopAdminRouter.get("/catalog", async (c) => {
     })),
     products: catalog.products.map((p) => ({
       ...toPublicProduct(p.row, p.variants, p.images),
+      // La gérante voit le prix qu'elle a saisi pour chaque version (vide : prix de l'article).
+      variants: p.variants.map((v) => ({
+        id: v.id,
+        color: v.color,
+        size: v.size,
+        stock: Math.max(0, v.stock),
+        ownPriceFcfa: v.price_fcfa,
+      })),
       promoPriceFcfa: p.row.promo_price_fcfa,
       promoEndsAt: p.row.promo_ends_at,
       promoActive: promoIsActive(p.row),
@@ -767,12 +834,24 @@ const productSchema = z
     weightKg: z.number().min(0).max(1000).nullable().default(null),
     isActive: z.boolean().default(true),
     position: z.number().int().min(0).max(100_000).default(0),
+    kind: z.enum(PRODUCT_KINDS).default("FASHION"),
+    specs: z
+      .array(
+        z.object({
+          label: z.string().trim().min(1, "Nom de la caractéristique requis").max(40),
+          value: z.string().trim().min(1, "Valeur de la caractéristique requise").max(160),
+        })
+      )
+      .max(30, "30 caractéristiques au maximum.")
+      .default([]),
     variants: z
       .array(
         z.object({
           color: z.string().trim().max(40).default(""),
-          size: z.string().trim().max(20).default(""),
+          // Taille (38, XL) ou capacité (128 Go, 16 Go / 512 Go).
+          size: z.string().trim().max(40).default(""),
           stock: z.number().int().min(0).max(1_000_000),
+          priceFcfa: z.number().int().min(0).max(100_000_000).nullable().default(null),
         })
       )
       .max(400)
@@ -791,14 +870,14 @@ type ProductInput = z.infer<typeof productSchema>;
 
 /** Remplace les tailles et couleurs d'un article : les absentes disparaissent, les autres gardent leur identifiant. */
 function variantStatements(db: D1Database, productId: string, input: ProductInput): D1PreparedStatement[] {
-  const variants = input.variants.length > 0 ? input.variants : [{ color: "", size: "", stock: 0 }];
+  const variants = input.variants.length > 0 ? input.variants : [{ color: "", size: "", stock: 0, priceFcfa: null }];
   const statements = variants.map((v) =>
     db
       .prepare(
-        `INSERT INTO shop_variants (id, product_id, color, size, stock) VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT(product_id, color, size) DO UPDATE SET stock = excluded.stock`
+        `INSERT INTO shop_variants (id, product_id, color, size, stock, price_fcfa) VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(product_id, color, size) DO UPDATE SET stock = excluded.stock, price_fcfa = excluded.price_fcfa`
       )
-      .bind(crypto.randomUUID(), productId, v.color, v.size, v.stock)
+      .bind(crypto.randomUUID(), productId, v.color, v.size, v.stock, v.priceFcfa)
   );
   const keys = variants.map((v) => `${v.color}|${v.size}`);
   statements.push(
@@ -819,8 +898,8 @@ shopAdminRouter.post("/products", zValidator("json", productSchema), async (c) =
     db
       .prepare(
         `INSERT INTO shop_products (id, category_id, name, description, price_fcfa, promo_price_fcfa, promo_ends_at,
-           origin_country, weight_kg, is_active, position)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           origin_country, weight_kg, is_active, position, kind, specs_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .bind(
         id,
@@ -833,7 +912,9 @@ shopAdminRouter.post("/products", zValidator("json", productSchema), async (c) =
         body.originCountry,
         body.weightKg,
         body.isActive ? 1 : 0,
-        body.position
+        body.position,
+        body.kind,
+        JSON.stringify(body.specs)
       ),
     ...variantStatements(db, id, body),
   ]);
@@ -850,7 +931,8 @@ shopAdminRouter.put("/products/:id", zValidator("json", productSchema), async (c
     db
       .prepare(
         `UPDATE shop_products SET category_id = ?, name = ?, description = ?, price_fcfa = ?, promo_price_fcfa = ?,
-           promo_ends_at = ?, origin_country = ?, weight_kg = ?, is_active = ?, position = ?, updated_at = datetime('now')
+           promo_ends_at = ?, origin_country = ?, weight_kg = ?, is_active = ?, position = ?, kind = ?, specs_json = ?,
+           updated_at = datetime('now')
          WHERE id = ?`
       )
       .bind(
@@ -864,6 +946,8 @@ shopAdminRouter.put("/products/:id", zValidator("json", productSchema), async (c
         body.weightKg,
         body.isActive ? 1 : 0,
         body.position,
+        body.kind,
+        JSON.stringify(body.specs),
         id
       ),
     ...variantStatements(db, id, body),

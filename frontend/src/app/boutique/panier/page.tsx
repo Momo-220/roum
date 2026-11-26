@@ -13,7 +13,7 @@ import {
   colorSwatch,
   formatFcfa,
   orderPageUrl,
-  productPrice,
+  variantPrice,
   saveOrder,
   shopImageUrl,
   variantLabel,
@@ -90,7 +90,7 @@ export default function CartPage() {
   }, [form.country, form.city, itemsKey]);
 
   const itemsTotal = useMemo(
-    () => cartLines.reduce((sum, l) => sum + productPrice(l.product) * l.quantity, 0),
+    () => cartLines.reduce((sum, l) => sum + variantPrice(l.product, l.variant) * l.quantity, 0),
     [cartLines]
   );
   const delivery = options?.find((o) => o.id === deliveryId) || null;
@@ -194,7 +194,7 @@ export default function CartPage() {
                           {variantLabel(line.variant)}
                         </span>
                       )}
-                      <span className="ct-unit">{formatFcfa(productPrice(line.product))} l&apos;unité</span>
+                      <span className="ct-unit">{formatFcfa(variantPrice(line.product, line.variant))} l&apos;unité</span>
                       <div className="ct-line-actions">
                         <div className="ct-stepper" aria-label="Quantité">
                           <button type="button" onClick={() => setQuantity(line.variantId, line.quantity - 1)} aria-label="Moins">
@@ -215,7 +215,7 @@ export default function CartPage() {
                         </button>
                       </div>
                     </div>
-                    <strong className="ct-line-total">{formatFcfa(productPrice(line.product) * line.quantity)}</strong>
+                    <strong className="ct-line-total">{formatFcfa(variantPrice(line.product, line.variant) * line.quantity)}</strong>
                   </li>
                 );
               })}

@@ -3,8 +3,10 @@ import {
   colorSwatch,
   discountPercent,
   formatFcfa,
+  hasVariablePrice,
   isNewProduct,
   productColors,
+  productNormalPrice,
   productPrice,
   productStock,
   shopImageUrl,
@@ -20,6 +22,9 @@ export function ProductCard({ product, categoryName }: { product: ShopProduct; c
   const colors = productColors(product);
   const swatches = colors.map((c) => ({ name: c, hex: colorSwatch(c) })).filter((c) => c.hex);
   const range = sizeRange(product);
+  const price = productPrice(product);
+  const normal = productNormalPrice(product);
+  const variable = hasVariablePrice(product);
   const label = stock === 0 ? "Épuisé" : discount ? `-${discount} %` : isNewProduct(product) ? "Nouveau" : stock <= 3 ? "Dernières pièces" : "";
 
   return (
@@ -38,8 +43,8 @@ export function ProductCard({ product, categoryName }: { product: ShopProduct; c
         {categoryName && <span className="pc-cat">{categoryName}</span>}
         <span className="pc-name">{product.name}</span>
         <span className="pc-price">
-          {formatFcfa(productPrice(product))}
-          {product.promoPriceFcfa !== null && <s>{formatFcfa(product.priceFcfa)}</s>}
+          {variable ? `Dès ${formatFcfa(price)}` : formatFcfa(price)}
+          {!variable && normal > price && <s>{formatFcfa(normal)}</s>}
         </span>
         {(colors.length > 0 || range) && (
           <span className="pc-variants">

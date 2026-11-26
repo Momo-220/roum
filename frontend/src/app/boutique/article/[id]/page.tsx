@@ -7,7 +7,20 @@ import { ArrowRight, BadgeCheck, Check, Minus, Plus, ShoppingBag, Truck, Wallet 
 import { useShop } from "@/shared/useShop";
 import { usePublicCatalog } from "@/shared/usePublicCatalog";
 import { siteLines } from "@/shared/siteContent";
-import { colorSwatch, discountPercent, formatFcfa, productPrice, shopImageUrl, type ShopVariant } from "@/shared/shop";
+import {
+  colorSwatch,
+  discountPercent,
+  formatFcfa,
+  hasVariablePrice,
+  isElectronics,
+  optionLabel,
+  productNormalPrice,
+  productPrice,
+  shopImageUrl,
+  variantNormalPrice,
+  variantPrice,
+  type ShopVariant,
+} from "@/shared/shop";
 import { ProductCard, PRODUCT_CARD_STYLES } from "@/components/shop/ProductCard";
 import { RoumBoutiqueLogo } from "@/components/shop/RoumBoutiqueLogo";
 
@@ -83,6 +96,17 @@ export default function ProductPage() {
   const category = catalog.categories.find((c) => c.id === product.categoryId);
   const highlights = siteLines(settings, "boutique_highlights").slice(0, 3);
   const lowStock = variant && variant.stock > 0 && variant.stock <= 3;
+  const electronics = isElectronics(product);
+  const variable = hasVariablePrice(product);
+  // Le prix suit la version choisie (le 256 Go peut coûter plus que le 128 Go).
+  const shownPrice = variant ? variantPrice(product, variant) : productPrice(product);
+  const shownNormal = variant ? variantNormalPrice(product, variant) : productNormalPrice(product);
+  const fromPrice = !variant && variable;
+  const specs = product.specs || [];
+  const priceFor = (s: string) => {
+    const v = product.variants.find((x) => x.size === s && x.color === (colors.length ? color : ""));
+    return v ? variantPrice(product, v) : null;
+  };
 
   const handleAdd = () => {
     if (!variant || available <= 0) return;
@@ -156,8 +180,8 @@ export default function ProductPage() {
           {category && <span className="ap-cat">{category.name}</span>}
           <h1 className="ap-name">{product.name}</h1>
           <div className="ap-price">
-            <strong>{formatFcfa(productPrice(product))}</strong>
-            {product.promoPriceFcfa !== null && <s>{formatFcfa(product.priceFcfa)}</s>}
+            <strong>{fromPrice ? `Dès ${formatFcfa(shownPrice)}` : formatFcfa(shownPrice)}</strong>
+            {!fromPrice && shownNormal > shownPrice && <s>{formatFcfa(shownNormal)}</s>}
             {discount ? <span className="ap-save">-{discount} %</span> : null}
           </div>
           {product.promoEndsAt && (
@@ -203,12 +227,13 @@ export default function ProductPage() {
           {sizes.length > 0 && (
             <div className="ap-option">
               <span className="ap-label">
-                Taille <b>{size || "à choisir"}</b>
+                {optionLabel(product)} <b>{size || "à choisir"}</b>
               </span>
-              <div className="ap-sizes">
+              <div className={`ap-sizes ${electronics ? "wide" : ""}`}>
                 {sizes.map((s) => {
                   const stock = stockFor(colors.length ? color : "", s);
                   const exists = product.variants.some((v) => v.size === s && v.color === (colors.length ? color : ""));
+                  const price = variable ? priceFor(s) : null;
                   return (
                     <button
                       key={s}
@@ -222,6 +247,7 @@ export default function ProductPage() {
                       title={stock <= 0 ? "Épuisé" : undefined}
                     >
                       {s}
+                      {price !== null && <small>{formatFcfa(price)}</small>}
                     </button>
                   );
                 })}
@@ -235,7 +261,9 @@ export default function ProductPage() {
               ? "Rupture de stock"
               : !variant
                 ? sizes.length > 0
-                  ? "Choisissez votre taille"
+                  ? electronics
+                    ? "Choisissez la capacité"
+                    : "Choisissez votre taille"
                   : "Choisissez une couleur"
                 : variant.stock <= 0
                   ? "Épuisé dans cette version"
@@ -281,6 +309,20 @@ export default function ProductPage() {
                 );
               })}
             </ul>
+          )}
+
+          {specs.length > 0 && (
+            <section className="ap-specs">
+              <h2>{electronics ? "Caractéristiques techniques" : "Caractéristiques"}</h2>
+              <dl>
+                {specs.map((spec, index) => (
+                  <div key={`${index}-${spec.label}`}>
+                    <dt>{spec.label}</dt>
+                    <dd>{spec.value}</dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
           )}
 
           {product.description && (
@@ -365,6 +407,16 @@ export default function ProductPage() {
         .ap-size:hover:not(:disabled) { background: #F3EBDF; }
         .ap-size.active, .ap-size.active:hover { border-color: #EADDCB; background: #EADDCB; color: #3A2A21; font-weight: 800; }
         .ap-size:disabled { border-color: #EFE6D9; color: #C9BFB6; text-decoration: line-through; cursor: not-allowed; }
+        .ap-sizes.wide { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); }
+        .ap-sizes.wide .ap-size { display: grid; align-content: center; gap: 2px; padding: 8px 12px; border-radius: 16px; }
+        .ap-size small { display: block; font-size: 0.74rem; font-weight: 600; color: var(--c-text-light); }
+        .ap-size.active small { color: #6B5844; }
+        .ap-specs { margin-top: 26px; }
+        .rb-root .ap-specs h2 { margin: 0 0 10px; color: var(--c-text-main); font-family: var(--c-font-display); font-size: 1rem; font-weight: 800; letter-spacing: -0.01em; }
+        .ap-specs dl { margin: 0; border-top: 1px solid #EADFD3; }
+        .ap-specs dl div { display: grid; grid-template-columns: minmax(110px, 0.8fr) minmax(0, 1.2fr); gap: 16px; padding: 11px 0; border-bottom: 1px solid #EADFD3; }
+        .ap-specs dt { color: var(--c-text-light); font-size: 0.88rem; font-weight: 600; }
+        .ap-specs dd { margin: 0; color: var(--c-text-main); font-size: 0.92rem; font-weight: 600; overflow-wrap: anywhere; }
 
         .ap-stock { display: flex; align-items: center; gap: 8px; margin: 22px 0 0; font-size: 0.88rem; font-weight: 600; color: var(--c-text-muted); }
         .ap-stock i { width: 8px; height: 8px; border-radius: 50%; background: #1E7A43; }

@@ -6,8 +6,20 @@
 export interface ShopVariant {
   id: string;
   color: string;
+  /** Taille (38, XL) ou, pour l'électronique, capacité (128 Go, 16 Go / 512 Go). */
   size: string;
   stock: number;
+  /** Prix normal de cette version. */
+  priceFcfa?: number;
+  /** Prix promo de cette version, si une promotion est en cours. */
+  promoPriceFcfa?: number | null;
+}
+
+export type ProductKind = "FASHION" | "ELECTRONICS";
+
+export interface ProductSpec {
+  label: string;
+  value: string;
 }
 
 export interface ShopProduct {
@@ -15,6 +27,8 @@ export interface ShopProduct {
   categoryId: string | null;
   name: string;
   description: string;
+  kind?: ProductKind;
+  specs?: ProductSpec[];
   priceFcfa: number;
   promoPriceFcfa: number | null;
   promoEndsAt: string | null;
@@ -83,8 +97,34 @@ export const formatFcfa = (amount: number) => `${Math.round(amount).toLocaleStri
 
 export const shopImageUrl = (id: string) => `/api/v1/public/shop/images/${id}`;
 
-/** Prix affiché : la promotion, si elle est en cours. */
-export const productPrice = (p: Pick<ShopProduct, "priceFcfa" | "promoPriceFcfa">) => p.promoPriceFcfa ?? p.priceFcfa;
+type PriceSource = Pick<ShopProduct, "priceFcfa" | "promoPriceFcfa"> & { variants?: ShopVariant[] };
+
+/** Prix normal d'une version (le prix de l'article si l'API n'en donne pas). */
+export const variantNormalPrice = (p: PriceSource, v: ShopVariant) => v.priceFcfa ?? p.priceFcfa;
+
+/** Prix payé pour une version : sa promotion, si elle est en cours. */
+export const variantPrice = (p: PriceSource, v: ShopVariant) =>
+  v.priceFcfa === undefined ? p.promoPriceFcfa ?? p.priceFcfa : v.promoPriceFcfa ?? v.priceFcfa;
+
+/** Prix affiché pour l'article : le plus bas de ses versions, promotion comprise. */
+export const productPrice = (p: PriceSource) => {
+  const prices = (p.variants || []).map((v) => variantPrice(p, v));
+  return prices.length ? Math.min(...prices) : p.promoPriceFcfa ?? p.priceFcfa;
+};
+
+/** Prix normal le plus bas, barré à côté du prix promo. */
+export const productNormalPrice = (p: PriceSource) => {
+  const prices = (p.variants || []).map((v) => variantNormalPrice(p, v));
+  return prices.length ? Math.min(...prices) : p.priceFcfa;
+};
+
+/** Les versions n'ont pas toutes le même prix : on affiche « Dès … ». */
+export const hasVariablePrice = (p: PriceSource) => new Set((p.variants || []).map((v) => variantPrice(p, v))).size > 1;
+
+export const isElectronics = (p: Pick<ShopProduct, "kind">) => p.kind === "ELECTRONICS";
+
+/** Nom de la deuxième option d'un article : la taille pour la mode, la capacité pour l'électronique. */
+export const optionLabel = (p: Pick<ShopProduct, "kind">) => (isElectronics(p) ? "Capacité" : "Taille");
 
 export const productStock = (p: ShopProduct) => p.variants.reduce((sum, v) => sum + Math.max(0, v.stock), 0);
 
@@ -158,6 +198,31 @@ export const SIZE_PRESETS: Array<{ id: string; label: string; sizes: string[] }>
   { id: "clothes", label: "Vêtements (XS à XXL)", sizes: ["XS", "S", "M", "L", "XL", "XXL"] },
   { id: "one_size", label: "Taille unique", sizes: [] },
 ];
+
+/** Capacités proposées pour l'électronique. */
+export const CAPACITY_PRESETS: Array<{ id: string; label: string; sizes: string[] }> = [
+  { id: "phone", label: "Téléphones (64 Go à 1 To)", sizes: ["64 Go", "128 Go", "256 Go", "512 Go", "1 To"] },
+  { id: "laptop", label: "Ordinateurs (RAM / SSD)", sizes: ["8 Go / 256 Go", "16 Go / 512 Go", "16 Go / 1 To", "32 Go / 1 To"] },
+];
+
+/** Caractéristiques suggérées à la gérante, selon le type d'article. */
+export const SPEC_SUGGESTIONS: Record<ProductKind, string[]> = {
+  ELECTRONICS: [
+    "Marque",
+    "Modèle",
+    "Stockage",
+    "Mémoire vive (RAM)",
+    "Écran",
+    "Processeur",
+    "Batterie",
+    "Appareil photo",
+    "Système",
+    "Réseau",
+    "État",
+    "Garantie",
+  ],
+  FASHION: ["Matière", "Doublure", "Semelle", "Entretien"],
+};
 
 // ---------- Messages WhatsApp ----------
 
