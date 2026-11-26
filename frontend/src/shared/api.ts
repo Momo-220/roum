@@ -88,10 +88,21 @@ export async function apiRequest<T = any>(path: string, options: ApiOptions = {}
 function readErrorMessage(data: any): string | null {
   if (!data) return null;
   if (typeof data.error === "string") return data.error;
-  const issues = data.error?.issues || data.issues;
+  const issues = data.error?.issues || data.issues || zodIssuesFromMessage(data.error?.message);
   if (Array.isArray(issues) && typeof issues[0]?.message === "string") return issues[0].message;
   if (typeof data.message === "string") return data.message;
   return null;
+}
+
+/** Zod 4 range ses erreurs dans `error.message`, sous forme de liste JSON. */
+function zodIssuesFromMessage(message: unknown): any[] | null {
+  if (typeof message !== "string" || !message.trimStart().startsWith("[")) return null;
+  try {
+    const parsed = JSON.parse(message);
+    return Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Identifiant unique, y compris hors contexte HTTPS où `crypto.randomUUID` n'existe pas. */

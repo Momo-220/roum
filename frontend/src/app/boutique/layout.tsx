@@ -5,6 +5,7 @@ import { ShopProvider } from "@/shared/useShop";
 import { ShopBottomNav, ShopFooter } from "@/components/shop/ShopChrome";
 import { WhatsAppFloatingButton } from "@/components/WhatsAppFloatingButton";
 import { RoumBoutiqueLogo } from "@/components/shop/RoumBoutiqueLogo";
+import { ShopSaleBanner } from "@/components/shop/SaleBanner";
 
 export const metadata: Metadata = {
   title: "ROUM BOUTIQUE — Chaussures, sacs et vêtements",
@@ -86,6 +87,8 @@ export default function BoutiqueLayout({ children }: { children: React.ReactNode
         {/* Écriture pinceau du mot « boutique » dans le logo. */}
         <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Kaushan+Script&display=swap" precedence="default" />
         <div className="client-portal rb-root">
+          {/* Bannière défilante de la promotion en cours (Black Friday…), réglée dans l'admin. */}
+          <ShopSaleBanner />
           {/* En-tête de Roum Transit : le logo seul, posé sur le fond lin. */}
           <header style={{ backgroundColor: "transparent", padding: "18px 24px 10px 24px", position: "relative", zIndex: 50 }}>
             <div style={{ maxWidth: "1160px", margin: "0 auto", display: "flex", alignItems: "center" }}>

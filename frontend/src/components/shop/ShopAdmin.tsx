@@ -31,6 +31,7 @@ import {
 } from "@/shared/shop";
 import { ShopProducts, type AdminCatalog } from "./ShopProducts";
 import { ShopSetup } from "./ShopSetup";
+import { ShopSale } from "./ShopSale";
 import { Metric, SHOP_UI_STYLES, timeAgo } from "./ShopAdminUi";
 import { downloadShopTicket } from "@/utils/shopTicketPdf";
 
@@ -72,11 +73,11 @@ const NEXT_STEP: Record<ShopOrderStatus, string> = {
 };
 
 /**
- * Onglet Boutique de l'admin : commandes, articles et stock, catégories et livraison.
+ * Onglet Boutique de l'admin : commandes, articles et stock, promotion, catégories et livraison.
  * `version` change à chaque modification venue d'ailleurs (autre appareil, nouvelle commande).
  */
 export function ShopAdmin({ token, notify, version }: { token: string | null; notify: Notify; version: number }) {
-  const [section, setSection] = useState<"orders" | "products" | "setup">("orders");
+  const [section, setSection] = useState<"orders" | "products" | "sale" | "setup">("orders");
   const [catalog, setCatalog] = useState<AdminCatalog | null>(null);
   const [ordersData, setOrdersData] = useState<OrdersData | null>(null);
   // L'admin recrée sa fonction de message à chaque rendu : on la garde à part pour ne pas tout recharger.
@@ -125,6 +126,7 @@ export function ShopAdmin({ token, notify, version }: { token: string | null; no
         {[
           { id: "orders" as const, label: "Commandes", badge: toHandle },
           { id: "products" as const, label: "Articles & stock", badge: outOfStock },
+          { id: "sale" as const, label: catalog?.saleRunning && catalog.sale ? `Promotion · -${catalog.sale.percent} %` : "Promotion" },
           { id: "setup" as const, label: "Catégories & livraison" },
         ].map((tab) => (
           <button
@@ -154,6 +156,8 @@ export function ShopAdmin({ token, notify, version }: { token: string | null; no
         <ShopOrders data={ordersData} catalog={catalog} token={token} call={call} notify={notify} />
       ) : section === "products" ? (
         <ShopProducts catalog={catalog} token={token} call={call} notify={notify} reload={reload} />
+      ) : section === "sale" ? (
+        <ShopSale catalog={catalog} token={token} notify={notify} reload={reload} />
       ) : (
         <ShopSetup catalog={catalog} token={token} call={call} notify={notify} reload={reload} />
       )}

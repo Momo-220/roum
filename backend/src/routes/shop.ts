@@ -135,41 +135,115 @@ const ORDER_COLUMNS = `id, reference, access_key, customer_name, customer_phone,
   delivery_method, delivery_label, delivery_fcfa, items_fcfa, total_fcfa, status, payment_method,
   proof_mime, proof_sent_at, tracking_number, cancel_reason, created_at, updated_at`;
 
+/** Une date de fin compte jusqu'à la fin du jour indiqué (UTC, l'heure d'Abidjan) ; sans date, sans fin. */
+function notEnded(endsAt: string | null | undefined, now: number) {
+  if (!endsAt) return true;
+  const end = Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(endsAt) ? `${endsAt}T23:59:59Z` : endsAt);
+  return Number.isNaN(end) || end >= now;
+}
+
 /** Une promotion compte jusqu'à la fin du jour indiqué ; sans date, tant qu'elle est saisie. */
 function promoIsActive(p: Pick<ProductRow, "price_fcfa" | "promo_price_fcfa" | "promo_ends_at">, now = Date.now()) {
   if (p.promo_price_fcfa === null || p.promo_price_fcfa === undefined) return false;
   if (p.promo_price_fcfa >= p.price_fcfa) return false;
-  if (!p.promo_ends_at) return true;
-  const end = Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(p.promo_ends_at) ? `${p.promo_ends_at}T23:59:59Z` : p.promo_ends_at);
-  return Number.isNaN(end) || end >= now;
+  return notEnded(p.promo_ends_at, now);
 }
+
+// ---------- Promotion sur toute la boutique (Black Friday, soldes…) ----------
+
+export const SALE_MIN_PERCENT = 1;
+export const SALE_MAX_PERCENT = 90;
+
+/** Réglages de la gérante, gardés dans business_settings. */
+export interface ShopSale {
+  active: boolean;
+  percent: number;
+  endsAt: string | null;
+  bannerActive: boolean;
+  bannerText: string;
+}
+
+/** Remise appliquée en ce moment ; null : aucune. */
+export type RunningSale = { percent: number; endsAt: string | null } | null;
+
+const SALE_SETTING_KEYS = {
+  active: "shop_sale_active",
+  percent: "shop_sale_percent",
+  endsAt: "shop_sale_ends_at",
+  bannerActive: "shop_sale_banner",
+  bannerText: "shop_sale_banner_text",
+} as const;
+
+export function saleFromSettings(settings: Record<string, string | undefined>): ShopSale {
+  const percent = Math.round(Number(settings[SALE_SETTING_KEYS.percent]));
+  const endsAt = settings[SALE_SETTING_KEYS.endsAt] || "";
+  return {
+    active: settings[SALE_SETTING_KEYS.active] === "on",
+    percent: Number.isFinite(percent) && percent >= SALE_MIN_PERCENT && percent <= SALE_MAX_PERCENT ? percent : 0,
+    endsAt: /^\d{4}-\d{2}-\d{2}$/.test(endsAt) ? endsAt : null,
+    bannerActive: settings[SALE_SETTING_KEYS.bannerActive] === "on",
+    bannerText: settings[SALE_SETTING_KEYS.bannerText] || "",
+  };
+}
+
+/** La remise tourne si elle est allumée, avec un pourcentage valable, et que sa date de fin n'est pas passée. */
+export function runningSale(sale: ShopSale, now = Date.now()): RunningSale {
+  if (!sale.active || !sale.percent || !notEnded(sale.endsAt, now)) return null;
+  return { percent: sale.percent, endsAt: sale.endsAt };
+}
+
+/** Texte de la bannière : celui de la gérante, sinon la remise en clair. */
+export function saleBannerText(sale: ShopSale): string {
+  return sale.bannerText.trim() || `PROMOTION · -${sale.percent} % sur toute la boutique`;
+}
+
+async function loadSale(db: D1Database): Promise<ShopSale> {
+  const keys = Object.values(SALE_SETTING_KEYS);
+  const { results } = await db
+    .prepare(`SELECT key, value FROM business_settings WHERE key IN (${placeholders(keys.length)})`)
+    .bind(...keys)
+    .all<{ key: string; value: string }>();
+  return saleFromSettings(Object.fromEntries(results.map((r) => [r.key, r.value])));
+}
+
+/** Prix après la remise de la boutique, arrondi au franc. */
+export const salePrice = (normal: number, percent: number) => Math.round((normal * (100 - percent)) / 100);
 
 /**
  * Prix normal et prix payé d'une version.
  * Une version sans prix propre suit le prix de l'article. La promotion de l'article garde le même
  * pourcentage sur les versions à prix propre (ex. -10 % sur le 128 Go comme sur le 256 Go).
+ * Pendant une promotion sur toute la boutique, la remise s'applique à chaque version ;
+ * un article déjà en promo garde le plus bas des deux prix (les remises ne s'additionnent pas).
  */
 export function variantPricing(
   p: Pick<ProductRow, "price_fcfa" | "promo_price_fcfa" | "promo_ends_at">,
   variantPrice: number | null | undefined,
-  now = Date.now()
+  now = Date.now(),
+  sale: RunningSale = null
 ): { normal: number; promo: number | null } {
   const own = variantPrice === null || variantPrice === undefined ? null : variantPrice;
   const normal = own ?? p.price_fcfa;
-  if (!promoIsActive(p, now)) return { normal, promo: null };
-  const promoBase = p.promo_price_fcfa as number;
-  if (own === null) return { normal, promo: promoBase };
-  const promo = Math.round((own * promoBase) / p.price_fcfa);
-  return { normal, promo: promo < normal ? promo : null };
+  const offers: number[] = [];
+  if (promoIsActive(p, now)) {
+    const promoBase = p.promo_price_fcfa as number;
+    offers.push(own === null ? promoBase : Math.round((own * promoBase) / p.price_fcfa));
+  }
+  if (sale) offers.push(salePrice(normal, sale.percent));
+  const lower = offers.filter((price) => price < normal);
+  return { normal, promo: lower.length ? Math.min(...lower) : null };
 }
 
-function unitPrice(p: ProductRow, variantPrice: number | null | undefined): number {
-  const { normal, promo } = variantPricing(p, variantPrice);
+function unitPrice(p: ProductRow, variantPrice: number | null | undefined, sale: RunningSale): number {
+  const { normal, promo } = variantPricing(p, variantPrice, Date.now(), sale);
   return promo ?? normal;
 }
 
-function toPublicProduct(p: ProductRow, variants: VariantRow[], imageIds: string[]) {
-  const promo = promoIsActive(p);
+function toPublicProduct(p: ProductRow, variants: VariantRow[], imageIds: string[], sale: RunningSale = null) {
+  const now = Date.now();
+  const base = variantPricing(p, null, now, sale);
+  // Date de fin montrée au client : celle de la remise qui donne ce prix.
+  const fromSale = sale !== null && base.promo !== null && base.promo === salePrice(p.price_fcfa, sale.percent);
   return {
     id: p.id,
     categoryId: p.category_id,
@@ -178,12 +252,12 @@ function toPublicProduct(p: ProductRow, variants: VariantRow[], imageIds: string
     kind: (p.kind || "FASHION") as ProductKind,
     specs: parseSpecs(p.specs_json),
     priceFcfa: p.price_fcfa,
-    promoPriceFcfa: promo ? p.promo_price_fcfa : null,
-    promoEndsAt: promo ? p.promo_ends_at : null,
+    promoPriceFcfa: base.promo,
+    promoEndsAt: base.promo === null ? null : fromSale ? sale.endsAt : p.promo_ends_at,
     originCountry: p.origin_country,
     images: imageIds,
     variants: variants.map((v) => {
-      const pricing = variantPricing(p, v.price_fcfa);
+      const pricing = variantPricing(p, v.price_fcfa, now, sale);
       return {
         id: v.id,
         color: v.color,
@@ -438,7 +512,8 @@ const unavailableMessage = (lines: Array<{ product: ProductRow; variant: { color
 // ============================================================================
 
 shopPublicRouter.get("/catalog", async (c) => {
-  const catalog = await loadCatalog(c.env.DB, false);
+  const [catalog, sale] = await Promise.all([loadCatalog(c.env.DB, false), loadSale(c.env.DB)]);
+  const running = runningSale(sale);
   const usedCategories = new Set(catalog.products.map((p) => p.row.category_id).filter(Boolean));
 
   // Pays proposés au client : ceux des zones de la boutique et ceux desservis par Roum Transit.
@@ -467,8 +542,12 @@ shopPublicRouter.get("/catalog", async (c) => {
     categories: catalog.categories
       .filter((cat) => usedCategories.has(cat.id))
       .map((cat) => ({ id: cat.id, name: cat.name })),
-    products: catalog.products.map((p) => toPublicProduct(p.row, p.variants, p.images)),
+    products: catalog.products.map((p) => toPublicProduct(p.row, p.variants, p.images, running)),
     countries,
+    // La bannière défilante ne s'affiche que pendant la promotion.
+    sale: running
+      ? { percent: running.percent, endsAt: running.endsAt, banner: sale.bannerActive ? saleBannerText(sale) : null }
+      : null,
   });
 });
 
@@ -548,7 +627,8 @@ shopPublicRouter.post("/orders", zValidator("json", orderSchema), async (c) => {
   const delivery = options.find((o) => o.id === body.deliveryOptionId);
   if (!delivery) return c.json({ error: "Ce mode de livraison n'est pas disponible pour cette destination." }, 400);
 
-  const itemsFcfa = lines.reduce((sum, l) => sum + unitPrice(l.product, l.variant.variant_price_fcfa) * l.quantity, 0);
+  const sale = runningSale(await loadSale(db));
+  const itemsFcfa = lines.reduce((sum, l) => sum + unitPrice(l.product, l.variant.variant_price_fcfa, sale) * l.quantity, 0);
   const orderId = crypto.randomUUID();
   const reference = `RB-${formatReferencePeriod(new Date())}-${generateReferenceSuffix()}`;
   const accessKey = newAccessKey();
@@ -580,7 +660,7 @@ shopPublicRouter.post("/orders", zValidator("json", orderSchema), async (c) => {
       ),
   ];
   for (const line of lines) {
-    const unit = unitPrice(line.product, line.variant.variant_price_fcfa);
+    const unit = unitPrice(line.product, line.variant.variant_price_fcfa, sale);
     statements.push(
       db
         .prepare(
@@ -740,7 +820,7 @@ shopAdminRouter.use("*", async (c, next) => {
 });
 
 shopAdminRouter.get("/catalog", async (c) => {
-  const catalog = await loadCatalog(c.env.DB, true);
+  const [catalog, sale] = await Promise.all([loadCatalog(c.env.DB, true), loadSale(c.env.DB)]);
   const { results: zones } = await c.env.DB.prepare(
     `SELECT id, name, country, price_fcfa, delay_text, position, is_active FROM shop_delivery_zones ORDER BY position, name`
   ).all();
@@ -779,7 +859,62 @@ shopAdminRouter.get("/catalog", async (c) => {
       isActive: z.is_active === 1,
     })),
     transitDelivery: await transitEnabled(c.env.DB),
+    sale,
+    saleRunning: runningSale(sale) !== null,
   });
+});
+
+// ---------- Promotion sur toute la boutique ----------
+
+const saleSchema = z
+  .object({
+    active: z.boolean(),
+    percent: z
+      .number()
+      .int("La remise est un nombre entier.")
+      .min(SALE_MIN_PERCENT, `La remise va de ${SALE_MIN_PERCENT} à ${SALE_MAX_PERCENT} %.`)
+      .max(SALE_MAX_PERCENT, `La remise va de ${SALE_MIN_PERCENT} à ${SALE_MAX_PERCENT} %.`),
+    endsAt: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, "Date de fin invalide")
+      .nullable()
+      .default(null),
+    bannerActive: z.boolean().default(false),
+    bannerText: z.string().trim().max(160, "Le texte de la bannière fait 160 caractères au plus.").default(""),
+  })
+  .refine((s) => !s.active || notEnded(s.endsAt, Date.now()), {
+    message: "La date de fin est déjà passée : choisissez une date à venir.",
+    path: ["endsAt"],
+  });
+
+/** Allume, règle ou coupe la remise. Les prix de toute la boutique changent aussitôt chez les clients. */
+shopAdminRouter.put("/sale", zValidator("json", saleSchema), async (c) => {
+  const body = c.req.valid("json");
+  const user = c.get("user");
+  const db = c.env.DB;
+  const values: Record<string, string> = {
+    [SALE_SETTING_KEYS.active]: body.active ? "on" : "off",
+    [SALE_SETTING_KEYS.percent]: String(body.percent),
+    [SALE_SETTING_KEYS.endsAt]: body.endsAt || "",
+    [SALE_SETTING_KEYS.bannerActive]: body.bannerActive ? "on" : "off",
+    [SALE_SETTING_KEYS.bannerText]: body.bannerText,
+  };
+  await db.batch([
+    ...Object.entries(values).map(([key, value]) =>
+      db
+        .prepare(
+          `INSERT INTO business_settings (key, value, updated_by_user_id, updated_at)
+           VALUES (?, ?, ?, datetime('now'))
+           ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_by_user_id = excluded.updated_by_user_id,
+             updated_at = excluded.updated_at`
+        )
+        .bind(key, value, user.userId)
+    ),
+    // Les prix sont calculés avec le catalogue : les pages client le rechargent.
+    db.prepare(`UPDATE sync_versions SET version = version + 1 WHERE scope = 'shop_catalog'`),
+  ]);
+  const sale = saleFromSettings(values);
+  return c.json({ sale, saleRunning: runningSale(sale) !== null });
 });
 
 // ---------- Catégories ----------

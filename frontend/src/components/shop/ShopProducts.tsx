@@ -36,11 +36,23 @@ export interface AdminProduct {
   variants: AdminVariant[];
 }
 
+/** Promotion sur toute la boutique, telle que la gérante l'a réglée. */
+export interface AdminSale {
+  active: boolean;
+  percent: number;
+  endsAt: string | null;
+  bannerActive: boolean;
+  bannerText: string;
+}
+
 export interface AdminCatalog {
   categories: Array<{ id: string; name: string; position: number; isActive: boolean }>;
   products: AdminProduct[];
   zones: Array<{ id: string; name: string; country: string; priceFcfa: number; delay: string; position: number; isActive: boolean }>;
   transitDelivery: boolean;
+  sale?: AdminSale;
+  /** La remise s'applique en ce moment (allumée et pas terminée). */
+  saleRunning?: boolean;
 }
 
 type Call = (path: string, init: { method: "POST" | "PUT" | "DELETE"; body?: unknown }, success?: string) => Promise<unknown>;

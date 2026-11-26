@@ -44,10 +44,19 @@ export interface ShopCategory {
   name: string;
 }
 
+/** Promotion sur toute la boutique (Black Friday…), telle que le client la voit : les prix l'incluent déjà. */
+export interface ShopSaleInfo {
+  percent: number;
+  endsAt: string | null;
+  /** Texte de la bannière défilante ; null : pas de bannière. */
+  banner: string | null;
+}
+
 export interface ShopCatalog {
   categories: ShopCategory[];
   products: ShopProduct[];
   countries: string[];
+  sale?: ShopSaleInfo | null;
 }
 
 export interface DeliveryOption {
@@ -96,6 +105,17 @@ export const MAX_QUANTITY_PER_LINE = 50;
 export const formatFcfa = (amount: number) => `${Math.round(amount).toLocaleString("fr-FR")} FCFA`;
 
 export const shopImageUrl = (id: string) => `/api/v1/public/shop/images/${id}`;
+
+/** Même calcul que le serveur : prix après la remise de la boutique, arrondi au franc. */
+export const applySalePercent = (price: number, percent: number) => Math.round((price * (100 - percent)) / 100);
+
+/** « 30 novembre » pour une date « AAAA-MM-JJ ». */
+export const formatDayMonth = (date: string) =>
+  new Date(`${date}T12:00:00`).toLocaleDateString("fr-FR", { day: "numeric", month: "long" });
+
+/** Une date de fin « AAAA-MM-JJ » vaut jusqu'à la fin de ce jour (heure d'Abidjan, UTC). */
+export const isPastEndDate = (date: string | null | undefined, now = Date.now()) =>
+  Boolean(date && Date.parse(`${date}T23:59:59Z`) < now);
 
 type PriceSource = Pick<ShopProduct, "priceFcfa" | "promoPriceFcfa"> & { variants?: ShopVariant[] };
 
