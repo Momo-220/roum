@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { AlertCircle, ArrowLeft, Check, Copy, RefreshCw } from "lucide-react";
-import { apiRequest } from "@/shared/api";
+import { apiRequest, friendlyError } from "@/shared/api";
 import { getSupportPhoneDigits } from "@/shared";
 import { usePublicCatalog } from "@/shared/usePublicCatalog";
 import { WhatsAppButton } from "@/components/WhatsAppButton";
@@ -64,7 +64,7 @@ export function ShopOrderTracking({ reference, base }: { reference: string; base
       } catch (err: any) {
         if (!silent || err?.status === 404) {
           setOrder(null);
-          setError(err?.message || "Erreur de connexion au serveur.");
+          setError(friendlyError(err, "Connexion impossible. Vérifiez votre réseau puis réessayez."));
         }
       } finally {
         if (!silent) setLoading(false);

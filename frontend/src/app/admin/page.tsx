@@ -109,7 +109,7 @@ import {
   getTrackingPageUrl,
   decodeHtmlEntitiesText,
 } from "@/shared";
-import { ApiError, apiRequest, type ApiOptions } from "@/shared/api";
+import { ApiError, apiRequest, type ApiOptions, friendlyError } from "@/shared/api";
 import { useLiveSync } from "@/shared/useLiveSync";
 import {
   downloadOfficialReceiptPdf,
@@ -824,7 +824,7 @@ export default function AdminPage() {
       setEmailForm({ newEmail: "", confirmEmail: "", currentPassword: "" });
       triggerToast("Utilisez cette adresse à votre prochaine connexion.", "E-mail modifié");
     } catch (err: any) {
-      triggerToast(err.message || "Erreur de connexion au serveur.", "Échec modification", "error");
+      triggerToast(friendlyError(err, "Connexion impossible. Vérifiez votre réseau puis réessayez."), "Échec modification", "error");
     } finally {
       setIsChangingEmail(false);
     }
@@ -869,7 +869,7 @@ export default function AdminPage() {
       triggerToast("Votre mot de passe de direction a été modifié avec succès.", "Sécurité Compte Direction", "success");
       setPasswordForm({ currentPassword: "", newPassword: "", confirmPassword: "" });
     } catch (err: any) {
-      triggerToast(err.message || "Erreur de connexion au serveur.", "Échec modification", "error");
+      triggerToast(friendlyError(err, "Connexion impossible. Vérifiez votre réseau puis réessayez."), "Échec modification", "error");
     } finally {
       setIsChangingPassword(false);
     }
@@ -1059,7 +1059,7 @@ export default function AdminPage() {
       try {
         await apiRequest("/api/auth/avatar", { method: "PUT", token, body: { avatar: finalAvatar } });
       } catch (err: any) {
-        triggerToast(err.message || "La photo n'a pas pu être enregistrée.", "Photo de profil", "error");
+        triggerToast(friendlyError(err, "La photo n'a pas pu être enregistrée."), "Photo de profil", "error");
         return;
       } finally {
         setIsSavingProfile(false);
@@ -1882,7 +1882,7 @@ export default function AdminPage() {
       setUser(normalizeCeoUser(data.user));
       void adoptLocalAvatar(data.token, data.user);
     } catch (err: any) {
-      setLoginError(err?.message || "Connexion impossible.");
+      setLoginError(friendlyError(err, "Connexion impossible."));
     } finally {
       setLoginLoading(false);
     }
@@ -2082,7 +2082,7 @@ export default function AdminPage() {
         return null;
       }
       triggerToast(
-        err?.message || "L'action n'a pas pu être enregistrée.",
+        friendlyError(err, "L'action n'a pas pu être enregistrée."),
         feedback.errorTitle || "Non enregistré",
         "error"
       );
@@ -2248,7 +2248,7 @@ export default function AdminPage() {
         initAdminQuoteFormForRequest(data.request);
       }
     } catch (err: any) {
-      triggerToast(err?.message || "Impossible de charger le dossier.", "Commandes Clients", "error");
+      triggerToast(friendlyError(err, "Impossible de charger le dossier."), "Commandes Clients", "error");
     }
   };
 

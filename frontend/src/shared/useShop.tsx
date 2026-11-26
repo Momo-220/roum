@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { apiRequest } from "./api";
+import { apiRequest, friendlyError } from "./api";
 import { usePublicCatalog } from "./usePublicCatalog";
 import {
   MAX_QUANTITY_PER_LINE,
@@ -61,7 +61,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
         setCatalog(data);
         setLoadError(null);
       })
-      .catch((err) => alive && setLoadError(err?.message || "La boutique n'a pas pu être chargée."));
+      .catch((err) => alive && setLoadError(friendlyError(err, "La boutique n'a pas pu être chargée.")));
     return () => {
       alive = false;
     };

@@ -10,8 +10,8 @@ export default function GlobalError({
   return (
     <html lang="fr">
       <body style={{ fontFamily: "sans-serif", padding: "40px", textAlign: "center" }}>
-        <h2>Une erreur imprévue est survenue</h2>
-        <p style={{ color: "#666" }}>L&apos;application a rencontré une anomalie temporaire.</p>
+        <h2>Cette page n&apos;a pas pu s&apos;afficher</h2>
+        <p style={{ color: "#666" }}>Rechargez-la : tout devrait rentrer dans l&apos;ordre.</p>
         <button
           onClick={() => reset()}
           style={{
@@ -24,7 +24,7 @@ export default function GlobalError({
             cursor: "pointer",
           }}
         >
-          Recharger l&apos;application
+          Recharger la page
         </button>
       </body>
     </html>

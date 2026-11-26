@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { z } from "zod";
 import { cors } from "hono/cors";
 import { healthRouter } from "./routes/health";
 import { publicRouter } from "./routes/public";
@@ -6,6 +7,14 @@ import { shopPublicRouter } from "./routes/shop";
 import { authRouter } from "./routes/auth";
 import { adminRouter } from "./routes/admin";
 import type { Env } from "./types";
+
+/**
+ * Un formulaire mal rempli : sans message écrit pour ce champ, Zod répondrait en anglais technique
+ * (« Too small: expected string… »). Ce message simple le remplace partout.
+ */
+z.config({
+  customError: () => "Une information est manquante ou incorrecte. Vérifiez le formulaire puis réessayez.",
+});
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -65,18 +74,16 @@ app.route("/api/v1/admin", adminRouter);
 
 // Gestionnaire 404
 app.notFound((c) => {
-  return c.json({ error: "Route introuvable sur l'API ROUM_TRANSIT." }, 404);
+  return c.json({ error: "Cette action n'est pas disponible pour le moment. Réessayez dans quelques minutes." }, 404);
 });
 
 // Gestionnaire d'erreurs global (masque les détails internes SQL/stack en production)
 app.onError((err, c) => {
   console.error("Erreur serveur :", err);
-  const isProd = c.env?.ENVIRONMENT === "production";
   return c.json(
     {
-      error: isProd
-        ? "Une erreur interne est survenue. Veuillez réessayer."
-        : err.message || "Une erreur inattendue est survenue.",
+      // Le détail reste dans les journaux du serveur : l'écran n'affiche jamais de message technique.
+      error: "Un petit souci est survenu. Réessayez dans un instant.",
     },
     500
   );

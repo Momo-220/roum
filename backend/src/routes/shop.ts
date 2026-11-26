@@ -153,6 +153,10 @@ function promoIsActive(p: Pick<ProductRow, "price_fcfa" | "promo_price_fcfa" | "
 
 export const SALE_MIN_PERCENT = 1;
 export const SALE_MAX_PERCENT = 90;
+/** Toute la boutique, des catégories choisies, ou des articles choisis. */
+export const SALE_SCOPES = ["ALL", "CATEGORIES", "PRODUCTS"] as const;
+export type SaleScope = (typeof SALE_SCOPES)[number];
+const MAX_SALE_TARGETS = 1000;
 
 /** Réglages de la gérante, gardés dans business_settings. */
 export interface ShopSale {
@@ -161,10 +165,13 @@ export interface ShopSale {
   endsAt: string | null;
   bannerActive: boolean;
   bannerText: string;
+  scope: SaleScope;
+  /** Identifiants des catégories ou des articles choisis (vide pour toute la boutique). */
+  targets: string[];
 }
 
 /** Remise appliquée en ce moment ; null : aucune. */
-export type RunningSale = { percent: number; endsAt: string | null } | null;
+export type RunningSale = { percent: number; endsAt: string | null; scope: SaleScope; targets: string[] } | null;
 
 const SALE_SETTING_KEYS = {
   active: "shop_sale_active",
@@ -172,29 +179,55 @@ const SALE_SETTING_KEYS = {
   endsAt: "shop_sale_ends_at",
   bannerActive: "shop_sale_banner",
   bannerText: "shop_sale_banner_text",
+  scope: "shop_sale_scope",
+  targets: "shop_sale_targets",
 } as const;
+
+function parseTargets(json: string | undefined): string[] {
+  if (!json) return [];
+  try {
+    const parsed = JSON.parse(json);
+    return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === "string").slice(0, MAX_SALE_TARGETS) : [];
+  } catch {
+    return [];
+  }
+}
 
 export function saleFromSettings(settings: Record<string, string | undefined>): ShopSale {
   const percent = Math.round(Number(settings[SALE_SETTING_KEYS.percent]));
   const endsAt = settings[SALE_SETTING_KEYS.endsAt] || "";
+  const scope = settings[SALE_SETTING_KEYS.scope] as SaleScope;
   return {
     active: settings[SALE_SETTING_KEYS.active] === "on",
     percent: Number.isFinite(percent) && percent >= SALE_MIN_PERCENT && percent <= SALE_MAX_PERCENT ? percent : 0,
     endsAt: /^\d{4}-\d{2}-\d{2}$/.test(endsAt) ? endsAt : null,
     bannerActive: settings[SALE_SETTING_KEYS.bannerActive] === "on",
     bannerText: settings[SALE_SETTING_KEYS.bannerText] || "",
+    scope: SALE_SCOPES.includes(scope) ? scope : "ALL",
+    targets: parseTargets(settings[SALE_SETTING_KEYS.targets]),
   };
 }
 
 /** La remise tourne si elle est allumée, avec un pourcentage valable, et que sa date de fin n'est pas passée. */
 export function runningSale(sale: ShopSale, now = Date.now()): RunningSale {
   if (!sale.active || !sale.percent || !notEnded(sale.endsAt, now)) return null;
-  return { percent: sale.percent, endsAt: sale.endsAt };
+  // Une sélection vide ne remise rien (plutôt que toute la boutique par erreur).
+  if (sale.scope !== "ALL" && sale.targets.length === 0) return null;
+  return { percent: sale.percent, endsAt: sale.endsAt, scope: sale.scope, targets: sale.scope === "ALL" ? [] : sale.targets };
+}
+
+/** La remise de la boutique, si elle concerne cet article. */
+export function saleForProduct(p: Pick<ProductRow, "id" | "category_id">, sale: RunningSale): RunningSale {
+  if (!sale) return null;
+  if (sale.scope === "ALL") return sale;
+  const key = sale.scope === "CATEGORIES" ? p.category_id : p.id;
+  return key && sale.targets.includes(key) ? sale : null;
 }
 
 /** Texte de la bannière : celui de la gérante, sinon la remise en clair. */
 export function saleBannerText(sale: ShopSale): string {
-  return sale.bannerText.trim() || `PROMOTION · -${sale.percent} % sur toute la boutique`;
+  const where = sale.scope === "ALL" ? "sur toute la boutique" : "sur une sélection d'articles";
+  return sale.bannerText.trim() || `PROMOTION · -${sale.percent} % ${where}`;
 }
 
 async function loadSale(db: D1Database): Promise<ShopSale> {
@@ -220,7 +253,7 @@ export function variantPricing(
   p: Pick<ProductRow, "price_fcfa" | "promo_price_fcfa" | "promo_ends_at">,
   variantPrice: number | null | undefined,
   now = Date.now(),
-  sale: RunningSale = null
+  sale: { percent: number } | null = null
 ): { normal: number; promo: number | null } {
   const own = variantPrice === null || variantPrice === undefined ? null : variantPrice;
   const normal = own ?? p.price_fcfa;
@@ -239,8 +272,9 @@ function unitPrice(p: ProductRow, variantPrice: number | null | undefined, sale:
   return promo ?? normal;
 }
 
-function toPublicProduct(p: ProductRow, variants: VariantRow[], imageIds: string[], sale: RunningSale = null) {
+function toPublicProduct(p: ProductRow, variants: VariantRow[], imageIds: string[], shopSale: RunningSale = null) {
   const now = Date.now();
+  const sale = saleForProduct(p, shopSale);
   const base = variantPricing(p, null, now, sale);
   // Date de fin montrée au client : celle de la remise qui donne ce prix.
   const fromSale = sale !== null && base.promo !== null && base.promo === salePrice(p.price_fcfa, sale.percent);
@@ -628,7 +662,10 @@ shopPublicRouter.post("/orders", zValidator("json", orderSchema), async (c) => {
   if (!delivery) return c.json({ error: "Ce mode de livraison n'est pas disponible pour cette destination." }, 400);
 
   const sale = runningSale(await loadSale(db));
-  const itemsFcfa = lines.reduce((sum, l) => sum + unitPrice(l.product, l.variant.variant_price_fcfa, sale) * l.quantity, 0);
+  const itemsFcfa = lines.reduce(
+    (sum, l) => sum + unitPrice(l.product, l.variant.variant_price_fcfa, saleForProduct(l.product, sale)) * l.quantity,
+    0
+  );
   const orderId = crypto.randomUUID();
   const reference = `RB-${formatReferencePeriod(new Date())}-${generateReferenceSuffix()}`;
   const accessKey = newAccessKey();
@@ -660,7 +697,7 @@ shopPublicRouter.post("/orders", zValidator("json", orderSchema), async (c) => {
       ),
   ];
   for (const line of lines) {
-    const unit = unitPrice(line.product, line.variant.variant_price_fcfa, sale);
+    const unit = unitPrice(line.product, line.variant.variant_price_fcfa, saleForProduct(line.product, sale));
     statements.push(
       db
         .prepare(
@@ -814,7 +851,7 @@ shopPublicRouter.post("/orders/:reference/proof", zValidator("json", proofSchema
 shopAdminRouter.use("*", async (c, next) => {
   const user = c.get("user");
   if (!user?.isSuperAdmin && !user?.permissions.includes("*") && !user?.permissions.includes("settings.manage")) {
-    return c.json({ error: "Permission insuffisante pour gérer la boutique." }, 403);
+    return c.json({ error: "Vous n'avez pas l'autorisation de gérer la boutique. Demandez-la à la direction." }, 403);
   }
   await next();
 });
@@ -881,10 +918,16 @@ const saleSchema = z
       .default(null),
     bannerActive: z.boolean().default(false),
     bannerText: z.string().trim().max(160, "Le texte de la bannière fait 160 caractères au plus.").default(""),
+    scope: z.enum(SALE_SCOPES).default("ALL"),
+    targets: z.array(z.string().min(1).max(80)).max(MAX_SALE_TARGETS).default([]),
   })
   .refine((s) => !s.active || notEnded(s.endsAt, Date.now()), {
     message: "La date de fin est déjà passée : choisissez une date à venir.",
     path: ["endsAt"],
+  })
+  .refine((s) => !s.active || s.scope === "ALL" || s.targets.length > 0, {
+    message: "Choisissez au moins une catégorie ou un article pour la promotion.",
+    path: ["targets"],
   });
 
 /** Allume, règle ou coupe la remise. Les prix de toute la boutique changent aussitôt chez les clients. */
@@ -898,6 +941,8 @@ shopAdminRouter.put("/sale", zValidator("json", saleSchema), async (c) => {
     [SALE_SETTING_KEYS.endsAt]: body.endsAt || "",
     [SALE_SETTING_KEYS.bannerActive]: body.bannerActive ? "on" : "off",
     [SALE_SETTING_KEYS.bannerText]: body.bannerText,
+    [SALE_SETTING_KEYS.scope]: body.scope,
+    [SALE_SETTING_KEYS.targets]: JSON.stringify(body.scope === "ALL" ? [] : [...new Set(body.targets)]),
   };
   await db.batch([
     ...Object.entries(values).map(([key, value]) =>

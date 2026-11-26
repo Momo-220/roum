@@ -40,7 +40,7 @@ adminRouter.use("*", async (c, next) => {
       : cookieToken;
 
   if (!token) {
-    return c.json({ error: "Authentification requise." }, 401);
+    return c.json({ error: "Votre connexion a expiré. Reconnectez-vous." }, 401);
   }
 
   // Session locale de développement (uniquement hors production)
@@ -63,7 +63,7 @@ adminRouter.use("*", async (c, next) => {
   const payload = await verifyJwt<{ sub: string; exp: number }>(token, jwtSecret);
 
   if (!payload || !payload.sub || Date.now() > payload.exp) {
-    return c.json({ error: "Session invalide ou expirée." }, 401);
+    return c.json({ error: "Votre connexion a expiré. Reconnectez-vous." }, 401);
   }
 
   // Vérification en base en temps réel
@@ -211,7 +211,7 @@ adminRouter.post("/roles", zValidator("json", createRoleSchema), async (c) => {
   // Validation stricte des permissions contre le catalogue
   for (const code of data.permissions) {
     if (!isPermissionCode(code)) {
-      return c.json({ error: `Code de permission inconnu : ${code}` }, 400);
+      return c.json({ error: "Un des accès choisis n'existe plus. Rechargez la page puis réessayez." }, 400);
     }
   }
 
@@ -330,7 +330,7 @@ adminRouter.post("/users", zValidator("json", createUserSchema), async (c) => {
 
 adminRouter.get("/shipments", async (c) => {
   if (!checkPermission(c, "shipments.view")) {
-    return c.json({ error: "Permission insuffisante (shipments.view requise)." }, 403);
+    return c.json({ error: "Vous n'avez pas l'autorisation de faire cette action. Demandez-la à la direction." }, 403);
   }
 
   const status = c.req.query("status");
@@ -411,7 +411,7 @@ const createShipmentSchema = z.object({
 
 adminRouter.post("/shipments", zValidator("json", createShipmentSchema), async (c) => {
   if (!checkPermission(c, "shipments.create")) {
-    return c.json({ error: "Permission insuffisante (shipments.create requise)." }, 403);
+    return c.json({ error: "Vous n'avez pas l'autorisation de faire cette action. Demandez-la à la direction." }, 403);
   }
 
   const user = c.get("user");
@@ -553,7 +553,7 @@ const updateStatusSchema = z.object({
 
 adminRouter.patch("/shipments/:id/status", zValidator("json", updateStatusSchema), async (c) => {
   if (!checkPermission(c, "shipments.status.update")) {
-    return c.json({ error: "Permission insuffisante (shipments.status.update requise)." }, 403);
+    return c.json({ error: "Vous n'avez pas l'autorisation de faire cette action. Demandez-la à la direction." }, 403);
   }
 
   const user = c.get("user");
@@ -563,7 +563,7 @@ adminRouter.patch("/shipments/:id/status", zValidator("json", updateStatusSchema
   // Garde-fou RBAC : le rôle de l'utilisateur a-t-il le droit d'appliquer ce statut précis ?
   if (!user.isSuperAdmin && !user.allowedStatuses.includes(new_status) && !user.allowedStatuses.includes("*")) {
     return c.json(
-      { error: `Votre rôle (${user.roleName}) n'est pas autorisé à appliquer le statut : ${new_status}` },
+      { error: "Votre rôle ne vous permet pas de mettre ce statut." },
       403
     );
   }
@@ -623,7 +623,7 @@ adminRouter.patch("/shipments/:id/status", zValidator("json", updateStatusSchema
  */
 adminRouter.patch("/shipments/:id", async (c) => {
   if (!hasAnyPermission(c, "shipments.edit", "shipments.status.update", "shipments.create")) {
-    return c.json({ error: "Permission insuffisante (shipments.edit requise)." }, 403);
+    return c.json({ error: "Vous n'avez pas l'autorisation de faire cette action. Demandez-la à la direction." }, 403);
   }
   const user = c.get("user");
   const shipmentId = c.req.param("id");
@@ -655,13 +655,13 @@ adminRouter.patch("/shipments/:id", async (c) => {
     finalMinor !== (existing.final_price_minor ?? 0) ||
     payStatus !== existing.payment_status;
   if (moneyChanged && !checkPermission(c, "finance.edit")) {
-    return c.json({ error: "Permission insuffisante (finance.edit requise pour modifier un montant)." }, 403);
+    return c.json({ error: "Vous n'avez pas l'autorisation de faire cette action. Demandez-la à la direction." }, 403);
   }
 
   const statusChanged = nextStatus !== existing.current_status;
   if (statusChanged) {
     if (!user.isSuperAdmin && !user.allowedStatuses.includes(nextStatus) && !user.allowedStatuses.includes("*")) {
-      return c.json({ error: `Votre rôle (${user.roleName}) n'est pas autorisé à appliquer le statut : ${nextStatus}` }, 403);
+      return c.json({ error: "Votre rôle ne vous permet pas de mettre ce statut." }, 403);
     }
     const statusRow = await c.env.DB.prepare(`SELECT code FROM shipment_statuses WHERE code = ? AND is_active = 1`).bind(nextStatus).first();
     if (!statusRow) {
@@ -782,7 +782,7 @@ adminRouter.patch("/shipments/:id", async (c) => {
 
 adminRouter.delete("/shipments/:id", async (c) => {
   if (!hasAnyPermission(c, "shipments.cancel", "shipments.edit")) {
-    return c.json({ error: "Permission insuffisante (shipments.cancel requise)." }, 403);
+    return c.json({ error: "Vous n'avez pas l'autorisation de faire cette action. Demandez-la à la direction." }, 403);
   }
   const user = c.get("user");
   const shipmentId = c.req.param("id");
@@ -823,7 +823,7 @@ adminRouter.delete("/shipments/:id", async (c) => {
  */
 adminRouter.get("/shipments/:id", async (c) => {
   if (!checkPermission(c, "shipments.view")) {
-    return c.json({ error: "Permission insuffisante (shipments.view requise)." }, 403);
+    return c.json({ error: "Vous n'avez pas l'autorisation de faire cette action. Demandez-la à la direction." }, 403);
   }
 
   const shipmentId = c.req.param("id");
@@ -911,7 +911,7 @@ adminRouter.get("/shipments/:id/photos", async (c) => {
 
 adminRouter.post("/shipments/:id/photos", zValidator("json", shipmentPhotoSchema), async (c) => {
   if (!hasAnyPermission(c, "shipments.status.update", "shipments.edit")) {
-    return c.json({ error: "Permission insuffisante (shipments.edit requise)." }, 403);
+    return c.json({ error: "Vous n'avez pas l'autorisation de faire cette action. Demandez-la à la direction." }, 403);
   }
 
   const shipment = await findShipmentForPhotos(c, c.req.param("id"));
@@ -945,7 +945,7 @@ adminRouter.post("/shipments/:id/photos", zValidator("json", shipmentPhotoSchema
 
 adminRouter.delete("/shipments/:id/photos/:photoId", async (c) => {
   if (!hasAnyPermission(c, "shipments.status.update", "shipments.edit")) {
-    return c.json({ error: "Permission insuffisante (shipments.edit requise)." }, 403);
+    return c.json({ error: "Vous n'avez pas l'autorisation de faire cette action. Demandez-la à la direction." }, 403);
   }
 
   const shipment = await findShipmentForPhotos(c, c.req.param("id"));
@@ -975,7 +975,7 @@ const shipmentIntakeSchema = z.object({
 
 adminRouter.patch("/shipments/:id/intake", zValidator("json", shipmentIntakeSchema), async (c) => {
   if (!checkPermission(c, "shipments.status.update")) {
-    return c.json({ error: "Permission insuffisante (shipments.status.update requise)." }, 403);
+    return c.json({ error: "Vous n'avez pas l'autorisation de faire cette action. Demandez-la à la direction." }, 403);
   }
 
   const user = c.get("user");
@@ -985,14 +985,14 @@ adminRouter.patch("/shipments/:id/intake", zValidator("json", shipmentIntakeSche
   // Garde-fou RBAC : vérification du statut autorisé pour le rôle
   if (!user.isSuperAdmin && !user.allowedStatuses.includes(data.status) && !user.allowedStatuses.includes("*")) {
     return c.json(
-      { error: `Votre rôle (${user.roleName}) n'est pas autorisé à appliquer le statut : ${data.status}` },
+      { error: "Votre rôle ne vous permet pas de mettre ce statut." },
       403
     );
   }
 
   // Garde-fou RBAC Financier : modifier final_price_minor exige finance.edit
   if (data.final_price_minor !== undefined && !checkPermission(c, "finance.edit")) {
-    return c.json({ error: "Permission insuffisante (finance.edit requise pour modifier le prix final)." }, 403);
+    return c.json({ error: "Vous n'avez pas l'autorisation de faire cette action. Demandez-la à la direction." }, 403);
   }
 
   const statusExists = await c.env.DB.prepare(`SELECT code FROM shipment_statuses WHERE code = ? AND is_active = 1`).bind(data.status).first();
@@ -1078,7 +1078,7 @@ adminRouter.get("/statuses", async (c) => {
 
 adminRouter.get("/stats", async (c) => {
   if (!checkPermission(c, "dashboard.view")) {
-    return c.json({ error: "Permission insuffisante (dashboard.view requise)." }, 403);
+    return c.json({ error: "Vous n'avez pas l'autorisation de faire cette action. Demandez-la à la direction." }, 403);
   }
 
   const [shipmentsCount, activeShipments, clientsCount, requestsCount, pendingRequests, confirmedPayments, pendingPayments, tasksCount] = await Promise.all([
@@ -1134,7 +1134,7 @@ async function loadLatestProof(c: { env: Env }, requestId: string) {
 
 adminRouter.get("/requests", async (c) => {
   if (!checkPermission(c, "requests.view") && !checkPermission(c, "quotes.view")) {
-    return c.json({ error: "Permission insuffisante (requests.view requise)." }, 403);
+    return c.json({ error: "Vous n'avez pas l'autorisation de faire cette action. Demandez-la à la direction." }, 403);
   }
 
   const status = c.req.query("status");
@@ -1194,7 +1194,7 @@ adminRouter.get("/requests", async (c) => {
 
 adminRouter.get("/requests/:id", async (c) => {
   if (!checkPermission(c, "requests.view") && !checkPermission(c, "quotes.view")) {
-    return c.json({ error: "Permission insuffisante." }, 403);
+    return c.json({ error: "Vous n'avez pas l'autorisation de faire cette action. Demandez-la à la direction." }, 403);
   }
 
   const request = await findRequest(c, c.req.param("id"));
@@ -1235,7 +1235,7 @@ const quoteSchema = z.object({
  */
 adminRouter.patch("/requests/:reference/quote", zValidator("json", quoteSchema), async (c) => {
   if (!hasAnyPermission(c, "requests.process", "quotes.process")) {
-    return c.json({ error: "Permission insuffisante (requests.process requise)." }, 403);
+    return c.json({ error: "Vous n'avez pas l'autorisation de faire cette action. Demandez-la à la direction." }, 403);
   }
 
   const user = c.get("user");
@@ -1481,7 +1481,7 @@ const confirmTrackingSchema = z.object({
  */
 adminRouter.post("/requests/:reference/confirm-tracking", zValidator("json", confirmTrackingSchema), async (c) => {
   if (!checkPermission(c, "finance.edit")) {
-    return c.json({ error: "Permission insuffisante (finance.edit requise)." }, 403);
+    return c.json({ error: "Vous n'avez pas l'autorisation de faire cette action. Demandez-la à la direction." }, 403);
   }
 
   const user = c.get("user");
@@ -1561,7 +1561,7 @@ const updateRequestStatusSchema = z.object({
 
 adminRouter.patch("/requests/:id/status", zValidator("json", updateRequestStatusSchema), async (c) => {
   if (!checkPermission(c, "requests.process") && !checkPermission(c, "quotes.process")) {
-    return c.json({ error: "Permission insuffisante (requests.process requise)." }, 403);
+    return c.json({ error: "Vous n'avez pas l'autorisation de faire cette action. Demandez-la à la direction." }, 403);
   }
 
   const user = c.get("user");
@@ -1601,7 +1601,7 @@ adminRouter.patch("/requests/:id/status", zValidator("json", updateRequestStatus
  */
 adminRouter.patch("/requests/:id", async (c) => {
   if (!checkPermission(c, "requests.process") && !checkPermission(c, "quotes.process")) {
-    return c.json({ error: "Permission insuffisante (requests.process requise)." }, 403);
+    return c.json({ error: "Vous n'avez pas l'autorisation de faire cette action. Demandez-la à la direction." }, 403);
   }
 
   const user = c.get("user");
@@ -1725,7 +1725,7 @@ adminRouter.patch("/requests/:id", async (c) => {
   }
 
   await c.env.DB.batch(statements);
-  return c.json({ success: true, message: "Demande mise à jour avec succès dans SQLite D1." });
+  return c.json({ success: true, message: "Demande mise à jour." });
 });
 
 /**
@@ -1733,7 +1733,7 @@ adminRouter.patch("/requests/:id", async (c) => {
  */
 adminRouter.delete("/requests/:id", async (c) => {
   if (!checkPermission(c, "requests.process") && !checkPermission(c, "quotes.process")) {
-    return c.json({ error: "Permission insuffisante (requests.process requise)." }, 403);
+    return c.json({ error: "Vous n'avez pas l'autorisation de faire cette action. Demandez-la à la direction." }, 403);
   }
 
   const user = c.get("user");
@@ -1756,7 +1756,7 @@ adminRouter.delete("/requests/:id", async (c) => {
     auditStatement(c, user, "request.delete", "request", existing.id, { reference: existing.reference }),
   ]);
 
-  return c.json({ success: true, message: "Demande supprimée avec succès de SQLite D1." });
+  return c.json({ success: true, message: "Demande supprimée." });
 });
 
 /**
@@ -1775,7 +1775,7 @@ const convertRequestSchema = z.object({
 
 adminRouter.post("/requests/:id/convert", zValidator("json", convertRequestSchema), async (c) => {
   if (!checkPermission(c, "shipments.create")) {
-    return c.json({ error: "Permission insuffisante (shipments.create requise)." }, 403);
+    return c.json({ error: "Vous n'avez pas l'autorisation de faire cette action. Demandez-la à la direction." }, 403);
   }
 
   const user = c.get("user");
@@ -1827,7 +1827,7 @@ adminRouter.post("/requests/:id/convert", zValidator("json", convertRequestSchem
 
 adminRouter.get("/clients", async (c) => {
   if (!checkPermission(c, "clients.view")) {
-    return c.json({ error: "Permission insuffisante (clients.view requise)." }, 403);
+    return c.json({ error: "Vous n'avez pas l'autorisation de faire cette action. Demandez-la à la direction." }, 403);
   }
 
   const search = c.req.query("search");
@@ -1865,7 +1865,7 @@ const createClientSchema = z.object({
 
 adminRouter.post("/clients", zValidator("json", createClientSchema), async (c) => {
   if (!checkPermission(c, "clients.create")) {
-    return c.json({ error: "Permission insuffisante (clients.create requise)." }, 403);
+    return c.json({ error: "Vous n'avez pas l'autorisation de faire cette action. Demandez-la à la direction." }, 403);
   }
 
   const data = c.req.valid("json");
@@ -1893,7 +1893,7 @@ adminRouter.post("/clients", zValidator("json", createClientSchema), async (c) =
  */
 adminRouter.put("/clients/:id", async (c) => {
   if (!hasAnyPermission(c, "clients.edit", "clients.create")) {
-    return c.json({ error: "Permission insuffisante (clients.edit requise)." }, 403);
+    return c.json({ error: "Vous n'avez pas l'autorisation de faire cette action. Demandez-la à la direction." }, 403);
   }
 
   const id = c.req.param("id");
@@ -1931,7 +1931,7 @@ adminRouter.put("/clients/:id", async (c) => {
     mirrorClientToRequests(c.env.DB, id, data.full_name?.trim() || null, phone?.trim() || null),
   ]);
 
-  return c.json({ success: true, message: "Client mis à jour avec succès dans SQLite D1." });
+  return c.json({ success: true, message: "Client mis à jour." });
 });
 
 /**
@@ -1939,7 +1939,7 @@ adminRouter.put("/clients/:id", async (c) => {
  */
 adminRouter.delete("/clients/:id", async (c) => {
   if (!hasAnyPermission(c, "clients.edit")) {
-    return c.json({ error: "Permission insuffisante (clients.edit requise)." }, 403);
+    return c.json({ error: "Vous n'avez pas l'autorisation de faire cette action. Demandez-la à la direction." }, 403);
   }
 
   const id = c.req.param("id");
@@ -1953,7 +1953,7 @@ adminRouter.delete("/clients/:id", async (c) => {
   }
 
   await c.env.DB.prepare(`DELETE FROM clients WHERE id = ?`).bind(id).run();
-  return c.json({ success: true, message: "Client supprimé de SQLite D1." });
+  return c.json({ success: true, message: "Client supprimé." });
 });
 
 /* ==========================================================================
@@ -2054,7 +2054,7 @@ const LEGACY_TARIFF_IDS: Record<string, string> = {
 
 adminRouter.post("/tariffs", zValidator("json", createTariffSchema), async (c) => {
   if (!checkPermission(c, "config.tariffs")) {
-    return c.json({ error: "Permission insuffisante (config.tariffs requise)." }, 403);
+    return c.json({ error: "Vous n'avez pas l'autorisation de faire cette action. Demandez-la à la direction." }, 403);
   }
 
   const data = c.req.valid("json");
@@ -2102,13 +2102,13 @@ adminRouter.post("/tariffs", zValidator("json", createTariffSchema), async (c) =
 
     return c.json({ success: true, tariff_id: tariffId, message: "Tarif enregistré avec succès." }, 201);
   } catch (err: any) {
-    return c.json({ error: `Erreur base de données lors de la création : ${err?.message || "Erreur interne"}` }, 500);
+    return c.json({ error: "L'enregistrement n'a pas abouti. Réessayez dans un instant." }, 500);
   }
 });
 
 adminRouter.put("/tariffs/batch", async (c) => {
   if (!checkPermission(c, "config.tariffs")) {
-    return c.json({ error: "Permission insuffisante (config.tariffs requise)." }, 403);
+    return c.json({ error: "Vous n'avez pas l'autorisation de faire cette action. Demandez-la à la direction." }, 403);
   }
 
   const user = c.get("user");
@@ -2163,7 +2163,7 @@ adminRouter.put("/tariffs/batch", async (c) => {
 
 adminRouter.put("/tariffs/:id", async (c) => {
   if (!checkPermission(c, "config.tariffs")) {
-    return c.json({ error: "Permission insuffisante (config.tariffs requise)." }, 403);
+    return c.json({ error: "Vous n'avez pas l'autorisation de faire cette action. Demandez-la à la direction." }, 403);
   }
 
   const user = c.get("user");
@@ -2226,13 +2226,13 @@ adminRouter.put("/tariffs/:id", async (c) => {
 
     return c.json({ success: true, message: "Tarif mis à jour avec succès." });
   } catch (err: any) {
-    return c.json({ error: `Erreur SQLite D1 lors de la mise à jour : ${err?.message || "Erreur interne"}` }, 500);
+    return c.json({ error: "L'enregistrement n'a pas abouti. Réessayez dans un instant." }, 500);
   }
 });
 
 adminRouter.delete("/tariffs/:id", async (c) => {
   if (!checkPermission(c, "config.tariffs")) {
-    return c.json({ error: "Permission insuffisante (config.tariffs requise)." }, 403);
+    return c.json({ error: "Vous n'avez pas l'autorisation de faire cette action. Demandez-la à la direction." }, 403);
   }
 
   const user = c.get("user");
@@ -2248,7 +2248,7 @@ adminRouter.delete("/tariffs/:id", async (c) => {
 
     return c.json({ success: true, message: "Tarif supprimé avec succès." });
   } catch (err: any) {
-    return c.json({ error: `Erreur lors de la suppression du tarif : ${err?.message || "Erreur interne"}` }, 500);
+    return c.json({ error: "La suppression n'a pas abouti. Réessayez dans un instant." }, 500);
   }
 });
 
@@ -2258,7 +2258,7 @@ adminRouter.delete("/tariffs/:id", async (c) => {
 
 adminRouter.get("/payments", async (c) => {
   if (!checkPermission(c, "finance.view")) {
-    return c.json({ error: "Permission insuffisante (finance.view requise)." }, 403);
+    return c.json({ error: "Vous n'avez pas l'autorisation de faire cette action. Demandez-la à la direction." }, 403);
   }
 
   const { results: payments } = await c.env.DB.prepare(`
@@ -2292,7 +2292,7 @@ const recordPaymentSchema = z.object({
 
 adminRouter.post("/payments", zValidator("json", recordPaymentSchema), async (c) => {
   if (!checkPermission(c, "finance.edit")) {
-    return c.json({ error: "Permission insuffisante (finance.edit requise)." }, 403);
+    return c.json({ error: "Vous n'avez pas l'autorisation de faire cette action. Demandez-la à la direction." }, 403);
   }
 
   const user = c.get("user");
@@ -2354,7 +2354,7 @@ const updatePaymentStatusSchema = z.object({
 
 adminRouter.patch("/payments/:id/status", zValidator("json", updatePaymentStatusSchema), async (c) => {
   if (!checkPermission(c, "finance.edit")) {
-    return c.json({ error: "Permission insuffisante (finance.edit requise)." }, 403);
+    return c.json({ error: "Vous n'avez pas l'autorisation de faire cette action. Demandez-la à la direction." }, 403);
   }
 
   const user = c.get("user");
@@ -2400,7 +2400,7 @@ adminRouter.patch("/payments/:id/status", zValidator("json", updatePaymentStatus
  */
 adminRouter.patch("/payments/:id", async (c) => {
   if (!checkPermission(c, "finance.edit")) {
-    return c.json({ error: "Permission insuffisante (finance.edit requise)." }, 403);
+    return c.json({ error: "Vous n'avez pas l'autorisation de faire cette action. Demandez-la à la direction." }, 403);
   }
 
   const id = c.req.param("id");
@@ -2454,7 +2454,7 @@ adminRouter.patch("/payments/:id", async (c) => {
     ...[...affectedShipments].map((shipmentId) => paymentStatusStatement(c.env.DB, shipmentId)),
   ]);
 
-  return c.json({ success: true, message: "Paiement mis à jour avec succès dans SQLite D1." });
+  return c.json({ success: true, message: "Paiement mis à jour." });
 });
 
 /**
@@ -2462,7 +2462,7 @@ adminRouter.patch("/payments/:id", async (c) => {
  */
 adminRouter.delete("/payments/:id", async (c) => {
   if (!checkPermission(c, "finance.edit")) {
-    return c.json({ error: "Permission insuffisante (finance.edit requise)." }, 403);
+    return c.json({ error: "Vous n'avez pas l'autorisation de faire cette action. Demandez-la à la direction." }, 403);
   }
 
   const id = c.req.param("id");
@@ -2475,7 +2475,7 @@ adminRouter.delete("/payments/:id", async (c) => {
   await c.env.DB.batch(
     existing.shipment_id ? [paymentDelete, paymentStatusStatement(c.env.DB, existing.shipment_id)] : [paymentDelete]
   );
-  return c.json({ success: true, message: "Paiement supprimé de SQLite D1." });
+  return c.json({ success: true, message: "Paiement supprimé." });
 });
 
 /* ==========================================================================
@@ -2484,7 +2484,7 @@ adminRouter.delete("/payments/:id", async (c) => {
 
 adminRouter.get("/tasks", async (c) => {
   if (!checkPermission(c, "tasks.manage") && !checkPermission(c, "dashboard.view")) {
-    return c.json({ error: "Permission insuffisante (tasks.manage requise)." }, 403);
+    return c.json({ error: "Vous n'avez pas l'autorisation de faire cette action. Demandez-la à la direction." }, 403);
   }
 
   const { results: tasks } = await c.env.DB.prepare(`
@@ -2511,7 +2511,7 @@ const createTaskSchema = z.object({
 
 adminRouter.post("/tasks", zValidator("json", createTaskSchema), async (c) => {
   if (!checkPermission(c, "tasks.manage")) {
-    return c.json({ error: "Permission insuffisante (tasks.manage requise)." }, 403);
+    return c.json({ error: "Vous n'avez pas l'autorisation de faire cette action. Demandez-la à la direction." }, 403);
   }
 
   const user = c.get("user");
@@ -2537,7 +2537,7 @@ adminRouter.post("/tasks", zValidator("json", createTaskSchema), async (c) => {
 
 adminRouter.patch("/tasks/:id/status", zValidator("json", z.object({ status: z.enum(["TODO", "IN_PROGRESS", "DONE", "CANCELLED"]) })), async (c) => {
   if (!checkPermission(c, "tasks.manage")) {
-    return c.json({ error: "Permission insuffisante (tasks.manage requise)." }, 403);
+    return c.json({ error: "Vous n'avez pas l'autorisation de faire cette action. Demandez-la à la direction." }, 403);
   }
 
   const id = c.req.param("id");
@@ -2555,7 +2555,7 @@ adminRouter.patch("/tasks/:id/status", zValidator("json", z.object({ status: z.e
  */
 adminRouter.patch("/tasks/:id", async (c) => {
   if (!checkPermission(c, "tasks.manage")) {
-    return c.json({ error: "Permission insuffisante (tasks.manage requise)." }, 403);
+    return c.json({ error: "Vous n'avez pas l'autorisation de faire cette action. Demandez-la à la direction." }, 403);
   }
 
   const id = c.req.param("id");
@@ -2584,7 +2584,7 @@ adminRouter.patch("/tasks/:id", async (c) => {
     id
   ).run();
 
-  return c.json({ success: true, message: "Tâche mise à jour avec succès dans SQLite D1." });
+  return c.json({ success: true, message: "Tâche mise à jour." });
 });
 
 /**
@@ -2592,12 +2592,12 @@ adminRouter.patch("/tasks/:id", async (c) => {
  */
 adminRouter.delete("/tasks/:id", async (c) => {
   if (!checkPermission(c, "tasks.manage")) {
-    return c.json({ error: "Permission insuffisante." }, 403);
+    return c.json({ error: "Vous n'avez pas l'autorisation de faire cette action. Demandez-la à la direction." }, 403);
   }
 
   const id = c.req.param("id");
   await c.env.DB.prepare(`DELETE FROM tasks WHERE id = ?`).bind(id).run();
-  return c.json({ success: true, message: "Tâche supprimée de SQLite D1." });
+  return c.json({ success: true, message: "Tâche supprimée." });
 });
 
 /* ==========================================================================
@@ -2606,7 +2606,7 @@ adminRouter.delete("/tasks/:id", async (c) => {
 
 adminRouter.get("/settings", async (c) => {
   if (!checkPermission(c, "settings.manage") && !checkPermission(c, "dashboard.view")) {
-    return c.json({ error: "Permission insuffisante." }, 403);
+    return c.json({ error: "Vous n'avez pas l'autorisation de faire cette action. Demandez-la à la direction." }, 403);
   }
   const { results: settings } = await c.env.DB.prepare(`SELECT key, value FROM business_settings`).all();
   const map: Record<string, string> = {};
@@ -2621,7 +2621,7 @@ const EXCHANGE_RATE_KEYS = ["exchange_rate_rmb", "exchange_rate_usd", "exchange_
 adminRouter.put("/settings", zValidator("json", z.record(z.string().max(80), z.string().max(20000))), async (c) => {
   const user = c.get("user");
   if (!user.isSuperAdmin && !checkPermission(c, "settings.manage")) {
-    return c.json({ error: "Permission insuffisante (settings.manage requise)." }, 403);
+    return c.json({ error: "Vous n'avez pas l'autorisation de faire cette action. Demandez-la à la direction." }, 403);
   }
 
   const data = c.req.valid("json");
@@ -2660,7 +2660,7 @@ adminRouter.put("/settings", zValidator("json", z.record(z.string().max(80), z.s
 
 adminRouter.get("/audit-logs", async (c) => {
   if (!checkPermission(c, "audit.view")) {
-    return c.json({ error: "Permission insuffisante (audit.view requise)." }, 403);
+    return c.json({ error: "Vous n'avez pas l'autorisation de faire cette action. Demandez-la à la direction." }, 403);
   }
 
   const { results: logs } = await c.env.DB.prepare(`
@@ -2743,7 +2743,7 @@ const siteImageSchema = z.object({
 adminRouter.put("/site-images/:key", zValidator("json", siteImageSchema), async (c) => {
   const user = c.get("user");
   if (!user.isSuperAdmin && !checkPermission(c, "settings.manage")) {
-    return c.json({ error: "Permission insuffisante (settings.manage requise)." }, 403);
+    return c.json({ error: "Vous n'avez pas l'autorisation de faire cette action. Demandez-la à la direction." }, 403);
   }
   const key = c.req.param("key");
   if (!SITE_IMAGE_KEY.test(key)) return c.json({ error: "Image inconnue." }, 400);
@@ -2771,7 +2771,7 @@ adminRouter.put("/site-images/:key", zValidator("json", siteImageSchema), async 
 adminRouter.delete("/site-images/:key", async (c) => {
   const user = c.get("user");
   if (!user.isSuperAdmin && !checkPermission(c, "settings.manage")) {
-    return c.json({ error: "Permission insuffisante (settings.manage requise)." }, 403);
+    return c.json({ error: "Vous n'avez pas l'autorisation de faire cette action. Demandez-la à la direction." }, 403);
   }
   const key = c.req.param("key");
   if (!SITE_IMAGE_KEY.test(key)) return c.json({ error: "Image inconnue." }, 400);

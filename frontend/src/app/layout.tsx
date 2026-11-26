@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import { AppDialogHost } from "@/components/AppDialog";
 
 export const metadata: Metadata = {
   title: "ROUM TRANSIT — Voie Maritime, Aérienne & Achats Internationaux",
@@ -181,7 +182,11 @@ export default function RootLayout({
           }}
         />
       </head>
-      <body suppressHydrationWarning>{children}</body>
+      <body suppressHydrationWarning>
+        {children}
+        {/* Confirmations et messages du site, à la place des fenêtres du navigateur. */}
+        <AppDialogHost />
+      </body>
     </html>
   );
 }

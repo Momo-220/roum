@@ -2,8 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Camera, Trash2 } from "lucide-react";
-import { apiRequest, newUuid } from "@/shared/api";
+import { apiRequest, friendlyError, newUuid } from "@/shared/api";
 import { compressImage } from "@/shared/compressImage";
+import { confirmDialog } from "@/components/AppDialog";
 
 const MAX_PHOTOS = 8;
 /** Au-delà, la photo ne tiendrait pas dans une ligne de la base. */
@@ -58,7 +59,7 @@ export function ShipmentPhotosManager({ shipmentId, token }: ShipmentPhotosManag
         await apiRequest(path, { method: "POST", token, retries: 2, body: { id: newUuid(), data_url: dataUrl } });
       }
     } catch (err) {
-      setMessage(err instanceof Error ? err.message : "La photo n'a pas été envoyée.");
+      setMessage(friendlyError(err, "La photo n'a pas été envoyée."));
     } finally {
       await load().catch(() => {});
       setBusy(false);
@@ -67,14 +68,14 @@ export function ShipmentPhotosManager({ shipmentId, token }: ShipmentPhotosManag
   };
 
   const handleDelete = async (photoId: string) => {
-    if (!window.confirm("Retirer cette photo ? Le client ne la verra plus.")) return;
+    if (!(await confirmDialog({ title: "Retirer cette photo ?", message: "Le client ne la verra plus.", confirmLabel: "Retirer", danger: true }))) return;
     setBusy(true);
     try {
       await apiRequest(`${path}/${photoId}`, { method: "DELETE", token });
       await load();
       setMessage("");
     } catch (err) {
-      setMessage(err instanceof Error ? err.message : "La photo n'a pas été retirée.");
+      setMessage(friendlyError(err, "La photo n'a pas été retirée."));
     } finally {
       setBusy(false);
     }

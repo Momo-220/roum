@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useParams, usePathname, useRouter } from "next/navigation";
-import { apiRequest } from "@/shared/api";
+import { apiRequest, friendlyError } from "@/shared/api";
 import { useLiveSync } from "@/shared/useLiveSync";
 import Link from "next/link";
 import {
@@ -130,7 +130,7 @@ function ShipmentTracking({ trackingNumber, base }: { trackingNumber: string; ba
         // Une coupure laisse à l'écran les dernières données confirmées ; un colis supprimé disparaît.
         if (!silent || err?.status === 404) {
           setData(null);
-          setError(err.message || "Erreur de connexion au serveur.");
+          setError(friendlyError(err, "Connexion impossible. Vérifiez votre réseau puis réessayez."));
         }
         return false;
       } finally {

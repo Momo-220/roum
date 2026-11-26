@@ -2,11 +2,12 @@
 
 import { useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, Pencil, Plus, Tags, Trash2, Truck } from "lucide-react";
-import { apiRequest } from "@/shared/api";
+import { apiRequest, friendlyError } from "@/shared/api";
 import { formatFcfa } from "@/shared/shop";
 import type { AdminCatalog } from "./ShopProducts";
 import type { Notify } from "./ShopAdmin";
 import { Switch } from "./ShopAdminUi";
+import { confirmDialog } from "@/components/AppDialog";
 
 type Call = (path: string, init: { method: "POST" | "PUT" | "DELETE"; body?: unknown }, success?: string) => Promise<unknown>;
 
@@ -80,7 +81,7 @@ export function ShopSetup({
       );
       await reload();
     } catch (err: any) {
-      notify(err?.message || "L'ordre n'a pas pu être changé.", "Catégories", "error");
+      notify(friendlyError(err, "L'ordre n'a pas pu être changé."), "Catégories", "error");
     } finally {
       setMoving(false);
     }
@@ -125,7 +126,7 @@ export function ShopSetup({
       notify(on ? "Roum Transit est proposé à la livraison." : "Roum Transit n'est plus proposé.", "Livraison");
       await reload();
     } catch (err: any) {
-      notify(err?.message || "Réglage non enregistré.", "Livraison", "error");
+      notify(friendlyError(err, "Réglage non enregistré."), "Livraison", "error");
     }
   };
 
@@ -204,12 +205,13 @@ export function ShopSetup({
                   <button
                     type="button"
                     className="ss-icon danger"
-                    onClick={() =>
-                      window.confirm(
-                        count
-                          ? `Supprimer « ${c.name} » ? Ses ${count} article(s) restent en vente, sans catégorie.`
-                          : `Supprimer la catégorie « ${c.name} » ?`
-                      ) && call(`/categories/${c.id}`, { method: "DELETE" }, "Catégorie supprimée.")
+                    onClick={async () =>
+                      (await confirmDialog({
+                        title: `Supprimer la catégorie « ${c.name} » ?`,
+                        message: count ? `Ses ${count} article${count > 1 ? "s" : ""} restent en vente, sans catégorie.` : undefined,
+                        confirmLabel: "Supprimer",
+                        danger: true,
+                      })) && call(`/categories/${c.id}`, { method: "DELETE" }, "Catégorie supprimée.")
                     }
                     aria-label="Supprimer la catégorie"
                   >
@@ -288,7 +290,10 @@ export function ShopSetup({
                             <button
                               type="button"
                               className="ss-icon danger"
-                              onClick={() => window.confirm(`Supprimer la zone « ${z.name} » ?`) && call(`/zones/${z.id}`, { method: "DELETE" }, "Zone supprimée.")}
+                              onClick={async () =>
+                                (await confirmDialog({ title: `Supprimer la zone « ${z.name} » ?`, confirmLabel: "Supprimer", danger: true })) &&
+                                call(`/zones/${z.id}`, { method: "DELETE" }, "Zone supprimée.")
+                              }
                               aria-label="Supprimer la zone"
                             >
                               <Trash2 size={15} />

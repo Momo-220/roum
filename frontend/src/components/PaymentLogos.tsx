@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import { noticeDialog } from "@/components/AppDialog";
 
 // ============================================================================
 // LOGOS OFFICIELS DES MOYENS DE PAIEMENT (AVEC SUPPORT FICHIERS LOCAUX TÉLÉVERSÉS)
@@ -363,11 +364,10 @@ export function openPaymentApp(methodKey: string, phoneNumber?: string): { succe
 
   // 2. Sur ordinateur de bureau
   if (!isMobile) {
-    alert(
-      "L'ouverture directe de l'application est conçue pour votre smartphone (Wave / Orange Money).\n\nLe numéro (" +
-        (phoneNumber || "") +
-        ") a été automatiquement copié dans votre presse-papier."
-    );
+    noticeDialog({
+      title: "Numéro copié",
+      message: `Le numéro ${phoneNumber || ""} est copié. Ouvrez Wave ou Orange Money sur votre téléphone pour payer.`,
+    });
     return { success: true, appOpened: false, link: "" };
   }
 

@@ -2,11 +2,12 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, ArrowLeft, Boxes, Copy, ExternalLink, ImagePlus, PackageX, Plus, Search, Shirt, ShoppingBag, Smartphone, Star, Trash2, X } from "lucide-react";
-import { apiRequest } from "@/shared/api";
+import { apiRequest, friendlyError } from "@/shared/api";
 import { compressImage } from "@/shared/compressImage";
 import { CAPACITY_PRESETS, SIZE_PRESETS, SPEC_SUGGESTIONS, formatFcfa, shopImageUrl, type ProductKind, type ProductSpec } from "@/shared/shop";
 import type { Notify } from "./ShopAdmin";
 import { Metric, Switch } from "./ShopAdminUi";
+import { confirmDialog } from "@/components/AppDialog";
 
 export interface AdminVariant {
   id: string;
@@ -36,13 +37,18 @@ export interface AdminProduct {
   variants: AdminVariant[];
 }
 
-/** Promotion sur toute la boutique, telle que la gérante l'a réglée. */
+export type SaleScope = "ALL" | "CATEGORIES" | "PRODUCTS";
+
+/** Promotion de la boutique, telle que la gérante l'a réglée. */
 export interface AdminSale {
   active: boolean;
   percent: number;
   endsAt: string | null;
   bannerActive: boolean;
   bannerText: string;
+  /** Toute la boutique, des catégories ou des articles choisis. */
+  scope?: SaleScope;
+  targets?: string[];
 }
 
 export interface AdminCatalog {
@@ -123,6 +129,75 @@ const effectivePrice = (p: AdminProduct) =>
   p.variants.length ? Math.min(...p.variants.map((v) => versionPrice(p, v))) : p.promoActive && p.promoPriceFcfa !== null ? p.promoPriceFcfa : p.priceFcfa;
 const variablePrice = (p: AdminProduct) => new Set(p.variants.map((v) => versionPrice(p, v))).size > 1;
 const stockValue = (p: AdminProduct) => p.variants.reduce((sum, v) => sum + Math.max(0, v.stock) * versionPrice(p, v), 0);
+
+// ---------- Brouillons gardés ----------
+// Ce que la gérante a commencé à écrire reste dans ce navigateur : quitter la page ne fait rien perdre,
+// et aucune fenêtre ne lui demande de confirmer. En revenant sur l'article, elle retrouve son travail.
+
+const KEPT_PREFIX = "roum_shop_draft:";
+const KEPT_MAX_AGE = 14 * 24 * 60 * 60 * 1000;
+
+interface KeptDraft {
+  draft: Draft;
+  /** La version enregistrée quand elle a commencé : sert à savoir ce qu'elle a vraiment changé. */
+  base: Draft;
+  at: number;
+}
+
+const keptKey = (id: string | null) => KEPT_PREFIX + (id || "new");
+
+function readKept(id: string | null): KeptDraft | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const kept = JSON.parse(window.localStorage.getItem(keptKey(id)) || "null") as KeptDraft | null;
+    if (!kept?.draft || !kept.base || Date.now() - kept.at > KEPT_MAX_AGE) return null;
+    return kept;
+  } catch {
+    return null;
+  }
+}
+
+function writeKept(id: string | null, draft: Draft, base: Draft) {
+  try {
+    window.localStorage.setItem(keptKey(id), JSON.stringify({ draft, base, at: Date.now() }));
+  } catch {
+    // Navigateur plein ou privé : le brouillon n'est simplement pas gardé.
+  }
+}
+
+function dropKept(id: string | null) {
+  try {
+    window.localStorage.removeItem(keptKey(id));
+  } catch {
+    // rien à faire
+  }
+}
+
+/**
+ * Reprend un brouillon sur la version enregistrée du moment : seuls les champs qu'elle avait changés reviennent.
+ * Le reste (stock vendu entre-temps, modification faite sur un autre appareil) garde sa valeur actuelle.
+ */
+function mergeKept(kept: KeptDraft, current: Draft): Draft {
+  const merged: Draft = { ...current };
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  for (const key of Object.keys(current) as Array<keyof Draft>) {
+    if (key === "id") continue;
+    if (key === "stock" || key === "prices") {
+      const mine = kept.draft[key] || {};
+      const before = kept.base[key] || {};
+      const cells = { ...current[key] };
+      for (const cell of new Set([...Object.keys(mine), ...Object.keys(before)])) {
+        if (mine[cell] === before[cell]) continue;
+        if (mine[cell] === undefined) delete cells[cell];
+        else cells[cell] = mine[cell];
+      }
+      merged[key] = cells;
+    } else if (!same(kept.draft[key], kept.base[key])) {
+      (merged as any)[key] = kept.draft[key];
+    }
+  }
+  return merged;
+}
 
 function toDraft(p: AdminProduct | null): Draft {
   if (!p) {
@@ -396,7 +471,15 @@ function ProductEditor({
   /** L'article vient d'être créé : la page suit maintenant l'article enregistré (ses photos, son stock). */
   onCreated: (id: string) => void;
 }) {
-  const [draft, setDraft] = useState<Draft>(initial);
+  // Un brouillon gardé reprend là où elle s'était arrêtée. Un nouvel article vierge reprend le nouvel article commencé.
+  const [start] = useState(() => {
+    const blankNew = !initial.id && JSON.stringify(initial) === JSON.stringify(toDraft(null));
+    const kept = initial.id || blankNew ? readKept(initial.id) : null;
+    const draft = kept ? mergeKept(kept, initial) : initial;
+    return { draft, restored: JSON.stringify(draft) !== JSON.stringify(initial) };
+  });
+  const [draft, setDraft] = useState<Draft>(start.draft);
+  const [restored, setRestored] = useState(start.restored);
   // Ce qui est enregistré : sert à savoir s'il reste des modifications, et quelles cases de stock elle a touchées.
   const [saved, setSaved] = useState<Draft>(initial);
   const [colorInput, setColorInput] = useState("");
@@ -429,17 +512,18 @@ function ProductEditor({
   pendingRef.current = pending;
   useEffect(() => () => pendingRef.current.forEach((p) => URL.revokeObjectURL(p.url)), []);
 
-  // Quitter la page avec des modifications : le navigateur prévient.
+  // Chaque changement est gardé dans ce navigateur jusqu'à l'enregistrement : rien ne se perd en quittant la page.
   useEffect(() => {
-    if (!dirty) return;
-    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty]);
+    if (JSON.stringify(draft) !== JSON.stringify(saved)) writeKept(draft.id, draft, saved);
+    else dropKept(draft.id);
+  }, [draft, saved]);
 
-  const close = () => {
-    if (dirty && !window.confirm("Des modifications ne sont pas enregistrées. Quitter quand même ?")) return;
-    onClose();
+  const close = () => onClose();
+
+  const startOver = () => {
+    dropKept(draft.id);
+    setDraft(saved);
+    setRestored(false);
   };
 
   const addColor = () => {
@@ -504,7 +588,7 @@ function ProductEditor({
       }
       if (sent) notify(sent > 1 ? `${sent} photos ajoutées.` : "Photo ajoutée.", "Article");
     } catch (err: any) {
-      notify(err?.message || "Une photo n'a pas pu être envoyée.", "Photos", "error");
+      notify(friendlyError(err, "Une photo n'a pas pu être envoyée."), "Photos", "error");
     } finally {
       await reload();
       setUploading(false);
@@ -591,6 +675,9 @@ function ProductEditor({
       };
       setDraft(next);
       setSaved(next);
+      setRestored(false);
+      // Le nouvel article est créé : son brouillon n'a plus lieu d'être.
+      if (!draft.id) dropKept(null);
       if (!draft.id && next.id) onCreated(next.id);
       if (!draft.id && next.id && pending.length) {
         const files = pending.map((p) => p.file);
@@ -603,14 +690,22 @@ function ProductEditor({
   };
 
   const remove = async () => {
-    if (!draft.id || !window.confirm(`Supprimer « ${draft.name} » de la boutique ? Les commandes déjà passées restent intactes.`)) return;
-    if (await call(`/products/${draft.id}`, { method: "DELETE" }, "Article supprimé.")) onClose();
+    if (!draft.id) return;
+    const ok = await confirmDialog({
+      title: `Supprimer « ${saved.name || draft.name} » ?`,
+      message: "L'article disparaît de la boutique. Les commandes déjà passées restent intactes.",
+      confirmLabel: "Supprimer",
+      danger: true,
+    });
+    if (!ok) return;
+    if (await call(`/products/${draft.id}`, { method: "DELETE" }, "Article supprimé.")) {
+      dropKept(draft.id);
+      onClose();
+    }
   };
 
-  const duplicate = () => {
-    if (dirty && !window.confirm("Des modifications ne sont pas enregistrées. Dupliquer quand même ?")) return;
-    onDuplicate({ ...saved, id: null, name: `${saved.name} (copie)` });
-  };
+  // La copie part de l'article tel qu'il est enregistré ; ce qu'elle était en train de changer reste gardé ici.
+  const duplicate = () => onDuplicate({ ...saved, id: null, name: `${saved.name} (copie)` });
 
   return (
     <div className="sp-editor">
@@ -626,6 +721,15 @@ function ProductEditor({
           </a>
         )}
       </div>
+
+      {restored && (
+        <div className="sp-restored" role="status">
+          <span>{draft.id ? "Vous aviez commencé à modifier cet article : tout a été gardé." : "Votre nouvel article en cours a été gardé."}</span>
+          <button type="button" className="sa-link" onClick={startOver}>
+            {draft.id ? "Revenir à la version enregistrée" : "Recommencer à zéro"}
+          </button>
+        </div>
+      )}
 
       <div className="sp-editor-grid">
         <div className="sp-col">
@@ -963,7 +1067,10 @@ function ProductEditor({
                     <button
                       type="button"
                       title="Supprimer"
-                      onClick={() => window.confirm("Supprimer cette photo ?") && call(`/products/${draft.id}/images/${imageId}`, { method: "DELETE" }, "Photo supprimée.")}
+                      onClick={async () =>
+                        (await confirmDialog({ title: "Supprimer cette photo ?", confirmLabel: "Supprimer", danger: true })) &&
+                        call(`/products/${draft.id}/images/${imageId}`, { method: "DELETE" }, "Photo supprimée.")
+                      }
                     >
                       <Trash2 size={14} />
                     </button>
@@ -1028,7 +1135,7 @@ function ProductEditor({
       </div>
 
       <div className="sp-savebar">
-        <span className={`sp-save-state ${dirty ? "dirty" : ""}`}>{dirty ? "Modifications non enregistrées" : draft.id ? "Tout est enregistré" : "Nouvel article"}</span>
+        <span className="sp-save-state">{draft.id ? "" : "Nouvel article"}</span>
         <div className="sp-save-actions">
           {draft.id && (
             <>
@@ -1131,8 +1238,7 @@ const PRODUCT_STYLES = `
 
   .sp-savebar { position: sticky; bottom: 14px; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 8px 8px 18px; border: 1px solid #EFE6D9; border-radius: 9999px; background: rgba(255, 255, 255, 0.96); box-shadow: 0 10px 30px -14px rgba(58, 42, 33, 0.45); backdrop-filter: blur(8px); }
   .sp-save-state { display: inline-flex; align-items: center; gap: 8px; font-size: 0.82rem; font-weight: 700; color: var(--text-muted); }
-  .sp-save-state.dirty { color: #6F5B36; }
-  .sp-save-state.dirty::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #7D6A45; }
+  .sp-restored { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 14px; padding: 10px 16px; border-radius: 14px; background: #FBF6EC; border: 1px solid #EADDCB; color: #3A2A21; font-size: 0.86rem; font-weight: 600; }
   .sp-save-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
 
   @media (max-width: 1100px) {

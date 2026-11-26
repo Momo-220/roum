@@ -88,7 +88,7 @@ publicRouter.get("/tracking/:trackingNumber", async (c) => {
 
   if (!normalized) {
     return c.json(
-      { error: "Numéro de suivi invalide. Format attendu : RM-[MODE]-[AAMM]-[SUFFIXE]." },
+      { error: "Ce numéro de suivi n'est pas reconnu. Vérifiez-le : il commence par RM-AIR- ou RM-SEA-." },
       400
     );
   }

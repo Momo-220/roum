@@ -190,7 +190,7 @@ authRouter.get("/me", async (c) => {
       : cookieToken;
 
   if (!token) {
-    return c.json({ error: "Non authentifié." }, 401);
+    return c.json({ error: "Votre connexion a expiré. Reconnectez-vous." }, 401);
   }
 
   // Session locale de développement (uniquement hors production)
@@ -217,7 +217,7 @@ authRouter.get("/me", async (c) => {
   const payload = await verifyJwt<{ sub: string; exp: number }>(token, jwtSecret);
 
   if (!payload || !payload.sub || Date.now() > payload.exp) {
-    return c.json({ error: "Session expirée ou invalide." }, 401);
+    return c.json({ error: "Votre connexion a expiré. Reconnectez-vous." }, 401);
   }
 
   // Re-lecture en base de données en temps réel
@@ -281,7 +281,7 @@ authRouter.post("/logout", (c) => {
   return c.json({ success: true });
 });
 
-const SESSION_ERROR = "Session expirée ou invalide. Veuillez vous reconnecter.";
+const SESSION_ERROR = "Votre connexion a expiré. Reconnectez-vous.";
 
 /** Compte de la session en cours, ou null si elle est absente, expirée ou invalide. */
 async function sessionUserId(c: Context<{ Bindings: Env }>): Promise<string | null> {

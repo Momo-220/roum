@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ImageUp, RefreshCw, RotateCcw, Save } from "lucide-react";
-import { apiRequest } from "@/shared/api";
+import { apiRequest, friendlyError } from "@/shared/api";
 import { compressImage } from "@/shared/compressImage";
 import {
   SITE_IMAGES,
@@ -87,7 +87,7 @@ export function SiteContentEditor({ settings, token, onSave, onImageSaved, notif
       onImageSaved(siteImageKey(key), data.version);
       notify("Image remplacée : vos clients la voient déjà.", "Contenu du site");
     } catch (err: any) {
-      notify(err?.message || "L'image n'a pas pu être enregistrée.", "Image", "error");
+      notify(friendlyError(err, "L'image n'a pas pu être enregistrée."), "Image", "error");
     } finally {
       setBusyImage(null);
       const input = fileInputs.current[key];
@@ -102,7 +102,7 @@ export function SiteContentEditor({ settings, token, onSave, onImageSaved, notif
       onImageSaved(siteImageKey(key), null);
       notify("L'image d'origine est de retour.", "Contenu du site");
     } catch (err: any) {
-      notify(err?.message || "L'image n'a pas pu être remise.", "Image", "error");
+      notify(friendlyError(err, "L'image n'a pas pu être remise."), "Image", "error");
     } finally {
       setBusyImage(null);
     }

@@ -18,7 +18,44 @@ export class ApiError extends Error {
 }
 
 const NETWORK_ERROR_MESSAGE = "Connexion impossible. Vérifiez votre réseau puis réessayez.";
-const SERVER_ERROR_MESSAGE = "Le serveur n'a pas répondu correctement. Veuillez réessayer.";
+const SERVER_ERROR_MESSAGE = "Un petit souci est survenu. Réessayez dans un instant.";
+
+/** Message montré quand celui du serveur n'est pas assez clair, selon ce qui s'est passé. */
+const MESSAGE_BY_STATUS: Record<number, string> = {
+  400: "Une information est manquante ou incorrecte. Vérifiez le formulaire puis réessayez.",
+  401: "Votre connexion a expiré. Reconnectez-vous.",
+  403: "Vous n'avez pas l'autorisation de faire cette action.",
+  404: "Cette action n'est pas disponible pour le moment. Réessayez dans quelques minutes.",
+  413: "Le fichier est trop lourd. Choisissez-en un plus léger.",
+  429: "Trop de tentatives. Patientez quelques instants puis réessayez.",
+};
+
+/** Mots qui trahissent un message technique (base de données, code, anglais de développeur…). */
+const TECHNICAL = /\b(API|ROUM_TRANSIT|SQLite|SQL|D1|JSON|JWT|[Tt]oken|Zod|HTTP|endpoint|payload|undefined|null|NaN|stack|fetch|[A-Za-z]*Error|Exception|Route)\b|Too (small|big)|[Ee]xpected|\bInvalid\b|\bRequired\b|Unrecognized|\([a-z_]+\.[a-z_.]+ requise/;
+
+/** Messages du navigateur ou des bibliothèques, en anglais (« Failed to fetch », « Load failed »…). */
+const ENGLISH = /\b(the|failed|cannot|could|not|load|network|aborted|unexpected|malformed|is|are|was|of|to|and|with|when|from|reading)\b/i;
+
+const isReadable = (text: string) => Boolean(text) && !TECHNICAL.test(text) && !ENGLISH.test(text);
+
+/**
+ * Le message affiché à l'écran : celui du serveur s'il est rédigé pour la personne, sinon une phrase simple.
+ * Aucune page, côté client comme côté admin, ne montre de message technique.
+ */
+export function friendlyApiMessage(message: string | null | undefined, status: number): string {
+  const text = (message || "").trim();
+  if (isReadable(text)) return text;
+  if (status === 0) return NETWORK_ERROR_MESSAGE;
+  return MESSAGE_BY_STATUS[status] || (status >= 400 && status < 500 ? MESSAGE_BY_STATUS[400] : SERVER_ERROR_MESSAGE);
+}
+
+/** Pour un `catch` : le message lisible d'une erreur de l'API, sinon la phrase prévue par l'écran. */
+export function friendlyError(err: unknown, fallback: string): string {
+  if (err instanceof ApiError) return err.message;
+  // Une erreur écrite par l'écran lui-même (« Cette photo est trop lourde. ») reste ; une erreur du navigateur, non.
+  const text = err instanceof Error ? err.message.trim() : "";
+  return isReadable(text) ? text : fallback;
+}
 const RETRYABLE_STATUS = new Set([429, 502, 503, 504]);
 
 export interface ApiOptions {
@@ -65,7 +102,7 @@ export async function apiRequest<T = any>(path: string, options: ApiOptions = {}
 
       if (res.ok) return data as T;
 
-      const message = readErrorMessage(data) || SERVER_ERROR_MESSAGE;
+      const message = friendlyApiMessage(readErrorMessage(data), res.status);
       lastError = new ApiError(message, res.status, Boolean(data?.conflict));
       const retryable = RETRYABLE_STATUS.has(res.status) || (res.status >= 500 && data === null);
       if (!retryable) throw lastError;

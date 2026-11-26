@@ -17,7 +17,7 @@ import {
   Wallet,
   X,
 } from "lucide-react";
-import { apiRequest } from "@/shared/api";
+import { apiRequest, friendlyError } from "@/shared/api";
 import { WhatsAppButton } from "@/components/WhatsAppButton";
 import {
   formatFcfa,
@@ -93,7 +93,7 @@ export function ShopAdmin({ token, notify, version }: { token: string | null; no
       setCatalog(cat);
       setOrdersData(orders);
     } catch (err: any) {
-      notifyRef.current(err?.message || "La boutique n'a pas pu être chargée.", "Boutique", "error");
+      notifyRef.current(friendlyError(err, "La boutique n'a pas pu être chargée."), "Boutique", "error");
     }
   }, [token]);
 
@@ -109,7 +109,7 @@ export function ShopAdmin({ token, notify, version }: { token: string | null; no
         await reload();
         return data ?? true;
       } catch (err: any) {
-        notifyRef.current(err?.message || "L'action n'a pas abouti.", "Boutique", "error");
+        notifyRef.current(friendlyError(err, "L'action n'a pas abouti."), "Boutique", "error");
         return null;
       }
     },

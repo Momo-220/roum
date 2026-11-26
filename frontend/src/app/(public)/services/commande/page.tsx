@@ -25,7 +25,7 @@ import {
 import { compressImage } from "@/shared/compressImage";
 import { WhatsAppButton, WhatsAppGlyph } from "@/components/WhatsAppButton";
 import { GaugeControl } from "@/components/GaugeControl";
-import { newUuid } from "@/shared/api";
+import { newUuid, friendlyError } from "@/shared/api";
 import { useLiveSync } from "@/shared/useLiveSync";
 import { usePublicCatalog } from "@/shared/usePublicCatalog";
 import { saveClientRequest, fetchClientDossier, submitClientPaymentProof, getAdminDestinationsDetailed, findTariff, OfficialTariff, getTrackingPageUrl, decodeHtmlEntitiesText, convertToFcfa, getExchangeRates, getSupportPhoneDigits } from "@/shared";
@@ -41,6 +41,7 @@ import {
   printOfficialReceipt,
   buildClientReceiptWhatsAppUrl,
 } from "@/utils/receiptPdf";
+import { noticeDialog } from "@/components/AppDialog";
 
 interface PriceTier {
   minQty: number;
@@ -302,7 +303,7 @@ function CommandeFormContent() {
       .then(setUserProductImage)
       .catch(() => {
         setUserProductImageName("");
-        alert("Cette image n'a pas pu être lue. Essayez une autre photo au format JPG ou PNG.");
+        noticeDialog({ title: "Cette image n'a pas pu être lue", message: "Essayez une autre photo, au format JPG ou PNG." });
       });
   };
 
@@ -530,7 +531,7 @@ function CommandeFormContent() {
     const file = e.target.files?.[0];
     if (!file) return;
     if (file.size > 15 * 1024 * 1024) {
-      alert("Le fichier est trop volumineux (maximum 15 Mo).");
+      noticeDialog({ title: "Fichier trop lourd", message: "Choisissez un fichier de 15 Mo au maximum." });
       return;
     }
     proofIdempotencyKey.current = newUuid();
@@ -599,7 +600,7 @@ function CommandeFormContent() {
       return true;
     } catch (err: any) {
       if (err?.status !== 0 || !dbPayDossier) {
-        setPayLoadError(err?.message || "Impossible de charger votre dossier.");
+        setPayLoadError(friendlyError(err, "Impossible de charger votre dossier."));
         setPayLoadState("error");
       }
       return false;
@@ -705,7 +706,7 @@ function CommandeFormContent() {
     e.preventDefault();
     if (!payDossier) return;
     if (!receiptDataUrl) {
-      alert("Veuillez joindre la capture d'écran, le reçu PDF ou la vidéo de votre paiement avant de valider.");
+      noticeDialog({ title: "Il manque la preuve de paiement", message: "Joignez la capture d'écran, le reçu PDF ou la vidéo de votre paiement, puis validez." });
       return;
     }
 
@@ -780,7 +781,7 @@ function CommandeFormContent() {
       setOrderResult(payResultObj);
       setSubmitted(true);
     } catch (err: any) {
-      alert(`Votre preuve de paiement n'a pas été envoyée.\n\n${err?.message || "Veuillez réessayer."}`);
+      noticeDialog({ title: "Votre preuve de paiement n'a pas été envoyée", message: friendlyError(err, "Veuillez réessayer.") });
     } finally {
       setSubmitting(false);
     }
@@ -790,22 +791,22 @@ function CommandeFormContent() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!clientName.trim() || !clientPhone.trim()) {
-      alert("Veuillez renseigner votre nom et votre numéro WhatsApp.");
+      noticeDialog({ title: "Il manque une information", message: "Indiquez votre nom et votre numéro WhatsApp." });
       return;
     }
 
     if (option === "sans_fournisseur") {
       if (!productQuery.trim() && !extractedProduct?.title) {
-        alert("Veuillez renseigner la description de votre article ou coller un lien Alibaba.");
+        noticeDialog({ title: "Il manque une information", message: "Décrivez votre article ou collez un lien Alibaba." });
         return;
       }
     } else {
       if (!clientShippingMark.trim()) {
-        alert("Veuillez renseigner le Shipping Mark fourni par votre usine.");
+        noticeDialog({ title: "Il manque une information", message: "Indiquez le Shipping Mark donné par votre usine." });
         return;
       }
       if (!goodsDescription.trim() && !extractedProduct?.title) {
-        alert("Veuillez renseigner la description ou coller le lien de votre marchandise.");
+        noticeDialog({ title: "Il manque une information", message: "Décrivez votre marchandise ou collez son lien." });
         return;
       }
     }
@@ -916,7 +917,7 @@ function CommandeFormContent() {
       setOrderResult(orderResultObj);
       setSubmitted(true);
     } catch (err: any) {
-      alert(`Votre commande n'a pas été enregistrée.\n\n${err?.message || "Veuillez réessayer."}`);
+      noticeDialog({ title: "Votre commande n'a pas été enregistrée", message: friendlyError(err, "Veuillez réessayer.") });
     } finally {
       setSubmitting(false);
     }

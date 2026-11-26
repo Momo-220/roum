@@ -4,7 +4,7 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { ArrowLeft, Check, Copy, ExternalLink, ImagePlus, ReceiptText, Truck } from "lucide-react";
-import { apiRequest, ApiError } from "@/shared/api";
+import { apiRequest, ApiError, friendlyError } from "@/shared/api";
 import { compressImage } from "@/shared/compressImage";
 import { usePublicCatalog } from "@/shared/usePublicCatalog";
 import { getSupportPhoneDigits } from "@/shared";
@@ -175,7 +175,7 @@ function OrderView() {
       if (fileInput.current) fileInput.current.value = "";
       await load();
     } catch (err: any) {
-      setSendError(err?.message || "La preuve n'a pas pu être envoyée.");
+      setSendError(friendlyError(err, "La preuve n'a pas pu être envoyée."));
     } finally {
       setSending(false);
     }

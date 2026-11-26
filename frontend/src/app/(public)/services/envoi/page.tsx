@@ -9,7 +9,7 @@ import { GaugeControl } from "@/components/GaugeControl";
 import { ScrollReveal } from "@/components/ScrollReveal";
 import { WhatsAppButton } from "@/components/WhatsAppButton";
 import { getAdminDestinations, getSupportPhoneDigits, saveClientRequest } from "@/shared";
-import { newUuid } from "@/shared/api";
+import { friendlyError, newUuid } from "@/shared/api";
 import { usePublicCatalog } from "@/shared/usePublicCatalog";
 import { siteText } from "@/shared/siteContent";
 import { getPaymentPageUrl } from "@/shared/whatsapp";
@@ -152,7 +152,7 @@ function SendParcelForm() {
       });
       window.scrollTo({ top: 0 });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Votre demande n'a pas été envoyée. Veuillez réessayer.");
+      setError(friendlyError(err, "Votre demande n'a pas été envoyée. Veuillez réessayer."));
     } finally {
       setSubmitting(false);
     }

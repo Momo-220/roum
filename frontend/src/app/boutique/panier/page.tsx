@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, BadgeCheck, Lock, Minus, Plus, ShoppingBag, Truck, Wallet } from "lucide-react";
-import { apiRequest } from "@/shared/api";
+import { apiRequest, friendlyError } from "@/shared/api";
 import { useShop } from "@/shared/useShop";
 import { usePublicCatalog } from "@/shared/usePublicCatalog";
 import { siteLines } from "@/shared/siteContent";
@@ -121,7 +121,7 @@ export default function CartPage() {
       clearCart();
       router.push(orderPageUrl(data.reference, data.accessKey));
     } catch (err: any) {
-      setError(err?.message || "La commande n'a pas pu être envoyée. Réessayez.");
+      setError(friendlyError(err, "La commande n'a pas pu être envoyée. Réessayez."));
       setSubmitting(false);
     }
   };
