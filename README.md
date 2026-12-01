@@ -93,8 +93,9 @@ Le compte `user-superadmin-01` créé par les migrations n'a aucun mot de passe 
 
 ## Accès à l'espace de gestion
 
-`/admin` affiche directement la page de connexion, sans lien secret à ouvrir (`frontend/src/proxy.ts`). Les anciens liens `/acces/<clé>` y mènent aussi.
+Pour un client, `/admin` n'existe pas : page « introuvable » (404), comme n'importe quelle adresse inconnue (`frontend/src/proxy.ts`). L'équipe entre une seule fois par le lien secret `/acces/<clé>`, qui dépose un laissez-passer invisible sur l'appareil. Chaque visite de `/admin` le renouvelle (400 jours), donc il n'expire jamais à l'usage.
 
+- Définir `ADMIN_ACCESS_KEY` (32 caractères minimum) dans `frontend/.env.local` **et** chez l'hébergeur du site (Vercel → Settings → Environment Variables). Sans cette clé, la porte reste fermée pour tout le monde — y compris le gérant.
 - Les données restent protégées par l'API, qui exige le compte du gérant à chaque requête.
 - Après 5 mots de passe faux en 15 minutes, le visiteur est bloqué ; après 20, le compte l'est pour tous. Ces compteurs sont gardés en base (`login_attempts`), donc communs à tous les serveurs de l'API.
 - Le gérant change son e-mail de connexion et son mot de passe dans Paramètres, avec son mot de passe actuel.
