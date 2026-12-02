@@ -1480,6 +1480,16 @@ const confirmTrackingSchema = z.object({
  * Confirme l'encaissement. Le numéro de suivi est attribué ici par le serveur, et l'appel est rejouable :
  * un second clic renvoie le même numéro sans créer ni expédition ni paiement supplémentaire.
  */
+/** Entrepôt de départ affiché au client : celui du vrai pays de départ (Niamey pour le Niger, etc.). */
+function requestDepartureHub(originCountry: string | null | undefined, originCity: string | null | undefined, isSea: boolean): string {
+  const country = (originCountry || "").trim();
+  const city = (originCity || "").trim();
+  if (!country || /chine/i.test(country)) {
+    return isSea ? "Entrepôt Yiwu (Chine)" : "Entrepôt Guangzhou Baiyun (Chine)";
+  }
+  return city ? `Entrepôt ROUM ${city} (${country})` : `Entrepôt ROUM (${country})`;
+}
+
 adminRouter.post("/requests/:reference/confirm-tracking", zValidator("json", confirmTrackingSchema), async (c) => {
   if (!checkPermission(c, "finance.edit")) {
     return c.json({ error: "Vous n'avez pas l'autorisation de faire cette action. Demandez-la à la direction." }, 403);
@@ -1523,6 +1533,9 @@ adminRouter.post("/requests/:reference/confirm-tracking", zValidator("json", con
   const isSea = meta.shipping_mode_type === "SEA" || String(meta.shipping_mode_name || "").toLowerCase().includes("maritime");
   const shippingModeId = request.shipping_mode_id || (isSea ? "SEA_LCL" : "AIR_EXPRESS");
   const productName = meta.product_name || `Colis ${request.reference}`;
+  const routeCity = await c.env.DB.prepare(`SELECT origin_city FROM routes WHERE id = ?`)
+    .bind(routeId)
+    .first<{ origin_city: string | null }>();
 
   const created = await createShipmentFromRequest(c, user, request, {
     shippingModeId,
@@ -1534,7 +1547,7 @@ adminRouter.post("/requests/:reference/confirm-tracking", zValidator("json", con
     packageLabel: productName,
     description: request.description || productName,
     status: "RECEIVED_AT_HUB",
-    location: isSea ? "Entrepôt Yiwu (Chine)" : "Entrepôt Guangzhou Baiyun (Chine)",
+    location: requestDepartureHub(request.origin_country, request.origin_city || routeCity?.origin_city, isSea),
     comment: `Paiement confirmé · Dossier ${request.reference} activé et pris en charge à l'entrepôt ROUM TRANSIT`,
     paid: true,
     metadata: {

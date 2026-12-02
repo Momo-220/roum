@@ -16,6 +16,8 @@ import { cachePaymentMethods, getCachedPaymentMethods, type PaymentMethod } from
 
 interface PublicCatalog {
   tariffs: OfficialTariff[];
+  /** Vrai dès que les tarifs du serveur sont arrivés (avant, on affiche la dernière copie connue). */
+  tariffsLoaded: boolean;
   settings: Record<string, string>;
   /** Moyens de paiement actifs, saisis par la direction : les mêmes côté transit et boutique. */
   paymentMethods: PaymentMethod[];
@@ -36,6 +38,7 @@ export function PublicCatalogProvider({ children }: { children: ReactNode }) {
   const [settings, setSettings] = useState<Record<string, string>>(DEFAULT_COMPANY_SETTINGS);
   const [paymentMethods, setPaymentMethods] = useState<PaymentMethod[]>([]);
   const [shopVersion, setShopVersion] = useState(0);
+  const [tariffsLoaded, setTariffsLoaded] = useState(false);
 
   useEffect(() => {
     setTariffs(getLiveTariffs());
@@ -53,6 +56,7 @@ export function PublicCatalogProvider({ children }: { children: ReactNode }) {
           const data = await apiRequest<{ tariffs: any[] }>("/api/v1/public/tariffs");
           const mapped = (data.tariffs || []).map(mapApiTariff);
           setTariffs(mapped);
+          setTariffsLoaded(true);
           cachePublicCatalog({ tariffs: mapped });
         }
         if (changed.includes("shop_catalog")) setShopVersion((v) => v + 1);
@@ -74,8 +78,8 @@ export function PublicCatalogProvider({ children }: { children: ReactNode }) {
   });
 
   const value = useMemo(
-    () => ({ tariffs, settings, paymentMethods, syncStatus: status, shopVersion }),
-    [tariffs, settings, paymentMethods, status, shopVersion]
+    () => ({ tariffs, tariffsLoaded, settings, paymentMethods, syncStatus: status, shopVersion }),
+    [tariffs, tariffsLoaded, settings, paymentMethods, status, shopVersion]
   );
   return createElement(PublicCatalogContext.Provider, { value }, children);
 }

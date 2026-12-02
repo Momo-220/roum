@@ -3,14 +3,11 @@
 import { usePublicCatalog } from "@/shared/usePublicCatalog";
 import { siteText } from "@/shared/siteContent";
 import { getSupportPhoneDigits } from "@/shared";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   Plane,
   Ship,
-  BatteryCharging,
-  Laptop,
-  FileText,
   Download,
   Printer,
   ArrowRight,
@@ -20,11 +17,23 @@ import { CircularFlag } from "@/components/CircularFlag";
 import { GaugeControl } from "@/components/GaugeControl";
 import { WhatsAppButton } from "@/components/WhatsAppButton";
 import { ScrollReveal } from "@/components/ScrollReveal";
+import type { OfficialTariff } from "@/shared";
 import {
-  findTariff,
-  getAdminDestinations,
-  OfficialTariff,
-} from "@/shared";
+  formatTariffPrice,
+  isSeaTariff,
+  isUnitTariff,
+  isVolumeTariff,
+  listDestinations,
+  listOrigins,
+  originShortLabel,
+  routeTariffs,
+  sameCountry,
+  tariffDelay,
+  tariffName,
+  tariffRate,
+  tariffTotal,
+  tariffUnit,
+} from "@/shared/tariffCatalog";
 import {
   RoumReceiptData,
   downloadOfficialReceiptPdf,
@@ -33,228 +42,70 @@ import {
 } from "@/utils/receiptPdf";
 
 export default function TariffsPage() {
-  const { tariffs, settings } = usePublicCatalog();
+  const { tariffs, tariffsLoaded, settings } = usePublicCatalog();
 
+  // Départs, destinations et formules viennent uniquement des tarifs saisis dans l'admin.
+  const origins = useMemo(() => listOrigins(tariffs), [tariffs]);
   const [origin, setOrigin] = useState("Chine");
   const [destination, setDestination] = useState("Côte d'Ivoire");
-  const [formulaKey, setFormulaKey] = useState("express");
+  const [tariffId, setTariffId] = useState("");
   const [weight, setWeight] = useState(5);
   const [cbm, setCbm] = useState(0.5);
   const [docCount, setDocCount] = useState(1);
-  const [catalogHub, setCatalogHub] = useState<"chine" | "dubai" | "maroc" | "france">("chine");
 
-  const getDestinationsForOrigin = (orig: string) => {
-    return getAdminDestinations(tariffs, orig);
-  };
+  const destinations = useMemo(() => listDestinations(tariffs, origin), [tariffs, origin]);
+  const formulas = useMemo(() => routeTariffs(tariffs, origin, destination), [tariffs, origin, destination]);
+  const selected = formulas.find((t) => t.id === tariffId) || formulas[0] || null;
+
+  // Un départ, une destination ou une formule retirés par l'admin laissent la place au premier encore proposé.
+  useEffect(() => {
+    if (tariffsLoaded && origins.length > 0 && !origins.some((o) => sameCountry(o, origin))) setOrigin(origins[0]!);
+  }, [tariffsLoaded, origins, origin]);
+
+  useEffect(() => {
+    if (tariffsLoaded && destinations.length > 0 && !destinations.some((d) => sameCountry(d, destination))) {
+      setDestination(destinations[0]!);
+    }
+  }, [tariffsLoaded, destinations, destination]);
+
+  useEffect(() => {
+    if (formulas.length > 0 && !formulas.some((t) => t.id === tariffId)) setTariffId(formulas[0]!.id);
+  }, [formulas, tariffId]);
 
   const handleOriginChange = (newOrigin: string) => {
     setOrigin(newOrigin);
-    const availableDests = getAdminDestinations(tariffs, newOrigin);
-    if (availableDests.length > 0 && !availableDests.includes(destination)) {
-      setDestination(availableDests[0]);
-    }
-    if (newOrigin === "Chine") {
-      setFormulaKey("express");
-      setCatalogHub("chine");
-    } else if (newOrigin.includes("Dubaï") || newOrigin.includes("Émirats")) {
-      setFormulaKey("express");
-      setCatalogHub("dubai");
-    } else if (newOrigin === "Maroc") {
-      setFormulaKey("subsaharien");
-      setCatalogHub("maroc");
-    } else {
-      setFormulaKey("divers");
-      setCatalogHub("france");
-    }
+    const next = listDestinations(tariffs, newOrigin);
+    if (next.length > 0 && !next.some((d) => sameCountry(d, destination))) setDestination(next[0]!);
   };
 
-  useEffect(() => {
-    const validDests = getAdminDestinations(tariffs, origin);
-    if (validDests.length > 0 && !validDests.includes(destination)) {
-      setDestination(validDests[0]);
-    }
-  }, [tariffs, origin, destination]);
+  const quantityKind: "volume" | "units" | "weight" = !selected
+    ? "weight"
+    : isVolumeTariff(selected)
+    ? "volume"
+    : isUnitTariff(selected)
+    ? "units"
+    : "weight";
+  const quantity = quantityKind === "volume" ? cbm : quantityKind === "units" ? docCount : weight;
+  const quantityUnit = quantityKind === "volume" ? "m³" : quantityKind === "units" ? "unité(s)" : "kg";
 
-  const calculateEstimate = () => {
-    if (origin === "Maroc") {
-      let matched = findTariff(tariffs, "maroc", destination);
-      if (!matched) {
-        if (destination === "Côte d'Ivoire")
-          matched = findTariff(tariffs, "maroc", "ci") || findTariff(tariffs, "maroc", "abidjan");
-        else if (destination === "Sénégal")
-          matched = findTariff(tariffs, "maroc", "sn") || findTariff(tariffs, "maroc", "dakar");
-        else if (destination === "Mali")
-          matched = findTariff(tariffs, "maroc", "ml") || findTariff(tariffs, "maroc", "bamako");
-        else if (destination === "Burkina Faso")
-          matched = findTariff(tariffs, "maroc", "bf") || findTariff(tariffs, "maroc", "ouaga");
-        else if (destination === "Gabon")
-          matched = findTariff(tariffs, "maroc", "ga") || findTariff(tariffs, "maroc", "libreville");
+  const estimate = selected
+    ? {
+        amountFcfa: tariffTotal(selected, quantity),
+        duration: tariffDelay(selected) || "Délai confirmé par l'agence",
+        label: tariffName(selected),
+        rateFormatted: formatTariffPrice(selected),
+        mode: (isSeaTariff(selected) ? "SEA" : "AIR") as "SEA" | "AIR",
       }
-      const rateMinor = matched?.price_per_unit_minor || (destination === "Côte d'Ivoire" ? 650000 : 700000);
-      const ratePerKg = rateMinor / 100;
-      return {
-        amountFcfa: weight * ratePerKg,
-        duration: "5 jours garantis",
-        label: `Groupage Aérien Casablanca vers ${destination}`,
-        rateFormatted: `${ratePerKg.toLocaleString("fr-FR")} FCFA / kg`,
+    : {
+        amountFcfa: 0,
+        duration: "",
+        label: "",
+        rateFormatted: "",
         mode: "AIR" as const,
       };
-    }
-
-    if (origin === "Chine") {
-      if (formulaKey === "sea") {
-        const matched = findTariff(tariffs, "chine", "bateau");
-        const ratePerCbm = (matched?.price_per_unit_minor || 30000000) / 100;
-        return {
-          amountFcfa: Math.round(cbm * ratePerCbm),
-          duration: "35 à 45 jours de mer",
-          label: "Voie Maritime Groupage Conteneur (CBM)",
-          rateFormatted: `${ratePerCbm.toLocaleString("fr-FR")} FCFA / m³`,
-          mode: "SEA" as const,
-        };
-      }
-      if (formulaKey === "tech") {
-        const matched = findTariff(tariffs, "chine", "ordinateur");
-        const rateUnit = (matched?.price_per_unit_minor || 5000000) / 100;
-        return {
-          amountFcfa: docCount * rateUnit,
-          duration: "4 à 7 jours",
-          label: "Pièces d'ordinateur & High-Tech sécurisé",
-          rateFormatted: `${rateUnit.toLocaleString("fr-FR")} FCFA / carton`,
-          mode: "AIR" as const,
-        };
-      }
-      if (formulaKey === "battery") {
-        const matched = findTariff(tariffs, "chine", "batterie");
-        const ratePerKg = (matched?.price_per_unit_minor || 1400000) / 100;
-        return {
-          amountFcfa: weight * ratePerKg,
-          duration: "7 à 10 jours",
-          label: "Batteries, Compléments & Cosmétiques",
-          rateFormatted: `${ratePerKg.toLocaleString("fr-FR")} FCFA / kg`,
-          mode: "AIR" as const,
-        };
-      }
-      if (formulaKey === "normal") {
-        const matched = findTariff(tariffs, "chine", "normale");
-        const ratePerKg = (matched?.price_per_unit_minor || 1000000) / 100;
-        return {
-          amountFcfa: weight * ratePerKg,
-          duration: "10 à 14 jours",
-          label: "Voie Normale Aérienne Économique",
-          rateFormatted: `${ratePerKg.toLocaleString("fr-FR")} FCFA / kg`,
-          mode: "AIR" as const,
-        };
-      }
-      const matched = findTariff(tariffs, "chine", "express");
-      const ratePerKg = (matched?.price_per_unit_minor || 1200000) / 100;
-      return {
-        amountFcfa: weight * ratePerKg,
-        duration: "4 à 5 jours chrono",
-        label: "Voie Express Aérienne Rapide",
-        rateFormatted: `${ratePerKg.toLocaleString("fr-FR")} FCFA / kg`,
-        mode: "AIR" as const,
-      };
-    }
-
-    if (origin.includes("Dubaï") || origin.includes("Émirats")) {
-      if (formulaKey === "sea") {
-        const matched =
-          findTariff(tariffs, "émirat", "bateau") || findTariff(tariffs, "duba", "bateau");
-        const ratePerCbm = (matched?.price_per_unit_minor || 30000000) / 100;
-        return {
-          amountFcfa: Math.round(cbm * ratePerCbm),
-          duration: "30 à 40 jours de mer",
-          label: "Voie Maritime Groupage depuis Dubaï",
-          rateFormatted: `${ratePerCbm.toLocaleString("fr-FR")} FCFA / m³`,
-          mode: "SEA" as const,
-        };
-      }
-      if (formulaKey === "special") {
-        const matched =
-          findTariff(tariffs, "émirat", "spécial") || findTariff(tariffs, "duba", "spécial");
-        const ratePerKg = (matched?.price_per_unit_minor || 1400000) / 100;
-        return {
-          amountFcfa: weight * ratePerKg,
-          duration: "7 à 10 jours",
-          label: "Parfums & Marchandises Spéciales Dubaï",
-          rateFormatted: `${ratePerKg.toLocaleString("fr-FR")} FCFA / kg`,
-          mode: "AIR" as const,
-        };
-      }
-      if (formulaKey === "normal") {
-        const matched =
-          findTariff(tariffs, "émirat", "normale") || findTariff(tariffs, "duba", "normale");
-        const ratePerKg = (matched?.price_per_unit_minor || 1000000) / 100;
-        return {
-          amountFcfa: weight * ratePerKg,
-          duration: "10 à 14 jours",
-          label: "Voie Normale Aérienne Dubaï",
-          rateFormatted: `${ratePerKg.toLocaleString("fr-FR")} FCFA / kg`,
-          mode: "AIR" as const,
-        };
-      }
-      const matched =
-        findTariff(tariffs, "émirat", "express") || findTariff(tariffs, "duba", "express");
-      const ratePerKg = (matched?.price_per_unit_minor || 1200000) / 100;
-      return {
-        amountFcfa: weight * ratePerKg,
-        duration: "4 à 5 jours",
-        label: "Voie Express Dubaï DXB",
-        rateFormatted: `${ratePerKg.toLocaleString("fr-FR")} FCFA / kg`,
-        mode: "AIR" as const,
-      };
-    }
-
-    if (origin === "France" || destination === "France") {
-      if (formulaKey === "doc") {
-        const matched = findTariff(tariffs, "france", "document");
-        const rateUnit = (matched?.price_per_unit_minor || 1300000) / 100;
-        return {
-          amountFcfa: docCount * rateUnit,
-          duration: "2 à 3 jours chrono",
-          label: "Document Administratif & Pli Urgent",
-          rateFormatted: `${rateUnit.toLocaleString("fr-FR")} FCFA (20 €) / pli`,
-          mode: "AIR" as const,
-        };
-      }
-      if (formulaKey === "cosm") {
-        const matched = findTariff(tariffs, "france", "cosmétique");
-        const ratePerKg = (matched?.price_per_unit_minor || 900000) / 100;
-        return {
-          amountFcfa: weight * ratePerKg,
-          duration: "3 à 5 jours",
-          label: "Cosmétiques, Beurres & Liquides",
-          rateFormatted: `${ratePerKg.toLocaleString("fr-FR")} FCFA (14 €) / kg`,
-          mode: "AIR" as const,
-        };
-      }
-      const matched = findTariff(tariffs, "france", "divers");
-      const ratePerKg = (matched?.price_per_unit_minor || 850000) / 100;
-      return {
-        amountFcfa: weight * ratePerKg,
-        duration: "3 à 5 jours",
-        label: "Colis Divers & Vêtements",
-        rateFormatted: `${ratePerKg.toLocaleString("fr-FR")} FCFA (12 €) / kg`,
-        mode: "AIR" as const,
-      };
-    }
-
-    return {
-      amountFcfa: weight * 10000,
-      duration: "4 à 5 jours",
-      label: "Transport Aérien Régulier",
-      rateFormatted: "10 000 FCFA / kg",
-      mode: "AIR" as const,
-    };
-  };
-
-  const estimate = calculateEstimate();
 
   const getQuoteReceiptData = (): RoumReceiptData => {
-    let qtyDesc = `${weight} kg`;
-    if (formulaKey === "sea") qtyDesc = `${cbm} m³ (CBM)`;
-    else if (formulaKey === "doc" || formulaKey === "tech") qtyDesc = `${docCount} unité(s)`;
+    const qtyDesc = quantityKind === "volume" ? `${cbm} m³ (CBM)` : quantityKind === "units" ? `${docCount} unité(s)` : `${weight} kg`;
 
     return {
       receiptTitle: "DEVIS OFFICIEL DE TRANSIT & DÉDOUANEMENT",
@@ -275,7 +126,7 @@ export default function TariffsPage() {
       weightOrVolume: qtyDesc,
       shippingFeeFcfa: estimate.amountFcfa,
       grandTotalFcfa: estimate.amountFcfa,
-      paymentMethodLabel: "Wave / Orange Money / Virement bancaire (100% Douane comprise)",
+      paymentMethodLabel: "Paiement selon les moyens indiqués par ROUM TRANSIT (douane comprise)",
       supportPhone: settings.whatsapp_official_number,
     };
   };
@@ -283,8 +134,8 @@ export default function TariffsPage() {
   // Le formulaire d'envoi reprend ce que le client vient de régler sur la jauge.
   const getSendParcelLink = () => {
     const params = new URLSearchParams({ depart: origin, arrivee: destination, mode: estimate.mode });
-    if (estimate.mode === "SEA") params.set("volume", String(cbm));
-    else if (formulaKey !== "doc" && formulaKey !== "tech") params.set("poids", String(weight));
+    if (quantityKind === "volume") params.set("volume", String(cbm));
+    else if (quantityKind === "weight") params.set("poids", String(weight));
     return `/services/envoi?${params.toString()}`;
   };
 
@@ -293,185 +144,16 @@ export default function TariffsPage() {
     return buildClientReceiptWhatsAppUrl(receiptData, getSupportPhoneDigits(settings));
   };
 
-  const ORIGIN_HUBS = [
-    { name: "Chine", shortLabel: "Chine", sub: "Guangzhou · Yiwu", flag: "cn" },
-    { name: "Émirats Arabes Unis (Dubaï)", shortLabel: "Dubaï", sub: "Deira DXB", flag: "ae" },
-    { name: "Maroc", shortLabel: "Maroc", sub: "Casablanca", flag: "ma" },
-    { name: "France", shortLabel: "France", sub: "Paris CDG", flag: "fr" },
-    { name: "Côte d'Ivoire", shortLabel: "Côte d'Ivoire", sub: "Abidjan", flag: "ci" },
-  ];
-
-  const getFormulasForOrigin = () => {
-    if (origin === "Maroc") {
-      let matched = findTariff(tariffs, "maroc", destination);
-      if (!matched) {
-        if (destination === "Côte d'Ivoire")
-          matched = findTariff(tariffs, "maroc", "ci") || findTariff(tariffs, "maroc", "abidjan");
-        else if (destination === "Sénégal")
-          matched = findTariff(tariffs, "maroc", "sn") || findTariff(tariffs, "maroc", "dakar");
-        else if (destination === "Mali")
-          matched = findTariff(tariffs, "maroc", "ml") || findTariff(tariffs, "maroc", "bamako");
-        else if (destination === "Burkina Faso")
-          matched = findTariff(tariffs, "maroc", "bf") || findTariff(tariffs, "maroc", "ouaga");
-        else if (destination === "Gabon")
-          matched = findTariff(tariffs, "maroc", "ga") || findTariff(tariffs, "maroc", "libreville");
-      }
-      const rate = matched?.price_per_unit_minor
-        ? (matched.price_per_unit_minor / 100).toLocaleString("fr-FR")
-        : destination === "Côte d'Ivoire"
-        ? "6 500"
-        : "7 000";
-
-      return [
-        {
-          key: "subsaharien",
-          label: `Groupage Aérien Casablanca vers ${destination}`,
-          delay: "5 jours garantis",
-          price: `${rate} FCFA / kg`,
-          mode: "AIR",
-        },
-      ];
-    }
-
-    if (origin === "Chine") {
-      const exp = findTariff(tariffs, "chine", "express");
-      const nor = findTariff(tariffs, "chine", "normale");
-      const bat = findTariff(tariffs, "chine", "batterie");
-      const tch = findTariff(tariffs, "chine", "ordinateur");
-      const sea = findTariff(tariffs, "chine", "bateau");
-
-      return [
-        {
-          key: "express",
-          label: "Voie Express Avion",
-          delay: "4 à 5 jours",
-          price: `${exp ? (exp.price_per_unit_minor / 100).toLocaleString("fr-FR") : "12 000"} FCFA / kg`,
-          mode: "AIR",
-        },
-        {
-          key: "normal",
-          label: "Voie Normale Avion",
-          delay: "10 à 14 jours",
-          price: `${nor ? (nor.price_per_unit_minor / 100).toLocaleString("fr-FR") : "10 000"} FCFA / kg`,
-          mode: "AIR",
-        },
-        {
-          key: "battery",
-          label: "Batteries, Crèmes & Liquides",
-          delay: "7 à 10 jours",
-          price: `${bat ? (bat.price_per_unit_minor / 100).toLocaleString("fr-FR") : "14 000"} FCFA / kg`,
-          mode: "AIR",
-        },
-        {
-          key: "tech",
-          label: "Pièces Ordinateur & High-Tech",
-          delay: "4 à 7 jours",
-          price: `${tch ? (tch.price_per_unit_minor / 100).toLocaleString("fr-FR") : "50 000"} FCFA / carton`,
-          mode: "AIR",
-        },
-        {
-          key: "sea",
-          label: "Voie Maritime Conteneur (CBM)",
-          delay: "35 à 45 jours",
-          price: `${sea ? (sea.price_per_unit_minor / 100).toLocaleString("fr-FR") : "300 000"} FCFA / m³`,
-          mode: "SEA",
-        },
-      ];
-    }
-
-    if (origin.includes("Dubaï") || origin.includes("Émirats")) {
-      const exp =
-        findTariff(tariffs, "émirat", "express") || findTariff(tariffs, "duba", "express");
-      const nor =
-        findTariff(tariffs, "émirat", "normale") || findTariff(tariffs, "duba", "normale");
-      const spe =
-        findTariff(tariffs, "émirat", "spécial") || findTariff(tariffs, "duba", "spécial");
-      const sea =
-        findTariff(tariffs, "émirat", "bateau") || findTariff(tariffs, "duba", "bateau");
-
-      return [
-        {
-          key: "express",
-          label: "Voie Express Dubaï DXB",
-          delay: "4 à 5 jours",
-          price: `${exp ? (exp.price_per_unit_minor / 100).toLocaleString("fr-FR") : "12 000"} FCFA / kg`,
-          mode: "AIR",
-        },
-        {
-          key: "normal",
-          label: "Voie Normale Dubaï",
-          delay: "10 à 14 jours",
-          price: `${nor ? (nor.price_per_unit_minor / 100).toLocaleString("fr-FR") : "10 000"} FCFA / kg`,
-          mode: "AIR",
-        },
-        {
-          key: "special",
-          label: "Parfums & Cosmétiques Dubaï",
-          delay: "7 à 10 jours",
-          price: `${spe ? (spe.price_per_unit_minor / 100).toLocaleString("fr-FR") : "14 000"} FCFA / kg`,
-          mode: "AIR",
-        },
-        {
-          key: "sea",
-          label: "Voie Maritime Jebel Ali (CBM)",
-          delay: "30 à 40 jours",
-          price: `${sea ? (sea.price_per_unit_minor / 100).toLocaleString("fr-FR") : "300 000"} FCFA / m³`,
-          mode: "SEA",
-        },
-      ];
-    }
-
-    const div = findTariff(tariffs, "france", "divers");
-    const cos = findTariff(tariffs, "france", "cosmétique");
-    const doc = findTariff(tariffs, "france", "document");
-
-    return [
-      {
-        key: "divers",
-        label: "Colis Divers & Vêtements",
-        delay: "3 à 5 jours",
-        price: `${div ? (div.price_per_unit_minor / 100).toLocaleString("fr-FR") : "8 500"} FCFA (12 €) / kg`,
-        mode: "AIR",
-      },
-      {
-        key: "cosm",
-        label: "Cosmétiques & Liquides",
-        delay: "3 à 5 jours",
-        price: `${cos ? (cos.price_per_unit_minor / 100).toLocaleString("fr-FR") : "9 000"} FCFA (14 €) / kg`,
-        mode: "AIR",
-      },
-      {
-        key: "doc",
-        label: "Document Administratif & Pli",
-        delay: "2 à 3 jours",
-        price: `${doc ? (doc.price_per_unit_minor / 100).toLocaleString("fr-FR") : "13 000"} FCFA (20 €) / pli`,
-        mode: "AIR",
-      },
-    ];
-  };
-
-  const filteredCatalogTariffs = tariffs.filter((t) => {
-    const o = (t.origin_country || "").toLowerCase();
-    if (catalogHub === "chine") return o.includes("chine");
-    if (catalogHub === "dubai") return o.includes("duba") || o.includes("émirat");
-    if (catalogHub === "maroc") return o.includes("maroc");
-    return o.includes("france") || (t.destination_country || "").toLowerCase().includes("france");
-  });
-
-  // Une seule ligne par service, regroupée par trajet : le trajet n'est plus répété sur chaque tarif.
-  const catalogGroups = filteredCatalogTariffs.reduce<Array<{ route: string; items: OfficialTariff[] }>>(
-    (groups, tariff) => {
-      const from = tariff.origin_country?.includes("Émirats") ? "Dubaï" : tariff.origin_country;
-      const route = `${from} → ${tariff.destination_country}`;
+  // Grille tarifaire : tous les trajets du départ choisi, regroupés par destination.
+  const catalogGroups = tariffs
+    .filter((t) => sameCountry(t.origin_country, origin))
+    .reduce<Array<{ route: string; items: OfficialTariff[] }>>((groups, tariff) => {
+      const route = `${originShortLabel(tariff.origin_country)} → ${tariff.destination_country}`;
       const group = groups.find((entry) => entry.route === route);
       if (group) group.items.push(tariff);
       else groups.push({ route, items: [tariff] });
       return groups;
-    },
-    []
-  );
-
-  const quantityUnit = formulaKey === "sea" ? "m³" : formulaKey === "doc" || formulaKey === "tech" ? "unité(s)" : "kg";
+    }, []);
 
   return (
     <div className="tz-root">
@@ -488,15 +170,15 @@ export default function TariffsPage() {
               <div className="tz-step">
                 <h2 className="tz-step-title">D&apos;où part votre colis&nbsp;?</h2>
                 <div className="tz-tabs">
-                  {ORIGIN_HUBS.map((hub) => (
+                  {origins.map((country) => (
                     <button
-                      key={hub.name}
+                      key={country}
                       type="button"
-                      onClick={() => handleOriginChange(hub.name)}
-                      className={`tz-tab ${origin === hub.name ? "active" : ""}`}
+                      onClick={() => handleOriginChange(country)}
+                      className={`tz-tab ${sameCountry(origin, country) ? "active" : ""}`}
                     >
-                      <CircularFlag code={hub.flag} size={18} />
-                      <span>{hub.shortLabel}</span>
+                      <CircularFlag countryName={country} size={18} />
+                      <span>{originShortLabel(country)}</span>
                     </button>
                   ))}
                 </div>
@@ -505,12 +187,12 @@ export default function TariffsPage() {
               <div className="tz-step">
                 <h2 className="tz-step-title">Où va-t-il&nbsp;?</h2>
                 <div className="tz-tabs">
-                  {getDestinationsForOrigin(origin).map((dst) => (
+                  {destinations.map((dst) => (
                     <button
                       key={dst}
                       type="button"
                       onClick={() => setDestination(dst)}
-                      className={`tz-tab ${destination === dst ? "active" : ""}`}
+                      className={`tz-tab ${sameCountry(destination, dst) ? "active" : ""}`}
                     >
                       <CircularFlag countryName={dst} size={18} />
                       <span>{dst}</span>
@@ -522,33 +204,27 @@ export default function TariffsPage() {
               <div className="tz-step">
                 <h2 className="tz-step-title">Quelle formule&nbsp;?</h2>
                 <div className="tz-formulas" role="radiogroup" aria-label="Formule d'expédition">
-                  {getFormulasForOrigin().map((f) => {
-                    const isSelected = formulaKey === f.key;
-                    const IconComp =
-                      f.mode === "SEA"
-                        ? Ship
-                        : f.key === "battery"
-                        ? BatteryCharging
-                        : f.key === "tech"
-                        ? Laptop
-                        : f.key === "doc"
-                        ? FileText
-                        : Plane;
+                  {formulas.length === 0 && (
+                    <p className="tz-empty">Aucun tarif en ligne pour ce trajet : écrivez-nous sur WhatsApp pour un prix.</p>
+                  )}
+                  {formulas.map((t) => {
+                    const isSelected = selected?.id === t.id;
+                    const IconComp = isSeaTariff(t) ? Ship : isUnitTariff(t) ? Package : Plane;
                     return (
                       <button
-                        key={f.key}
+                        key={t.id}
                         type="button"
                         role="radio"
                         aria-checked={isSelected}
-                        onClick={() => setFormulaKey(f.key)}
+                        onClick={() => setTariffId(t.id)}
                         className={`tz-formula ${isSelected ? "active" : ""}`}
                       >
                         <IconComp size={19} strokeWidth={1.9} className="tz-formula-icon" />
                         <span className="tz-formula-text">
-                          <span className="tz-formula-name">{f.label}</span>
-                          <span className="tz-formula-delay">{f.delay}</span>
+                          <span className="tz-formula-name">{tariffName(t)}</span>
+                          <span className="tz-formula-delay">{tariffDelay(t)}</span>
                         </span>
-                        <span className="tz-formula-price">{f.price}</span>
+                        <span className="tz-formula-price">{formatTariffPrice(t)}</span>
                       </button>
                     );
                   })}
@@ -556,7 +232,7 @@ export default function TariffsPage() {
               </div>
 
               <div className="tz-step">
-                {formulaKey === "sea" ? (
+                {quantityKind === "volume" ? (
                   <GaugeControl
                     label="Volume estimé"
                     value={cbm}
@@ -567,7 +243,7 @@ export default function TariffsPage() {
                     ticks={[1, 5, 10, 15, 20]}
                     onChange={setCbm}
                   />
-                ) : formulaKey === "doc" || formulaKey === "tech" ? (
+                ) : quantityKind === "units" ? (
                   <GaugeControl
                     label="Nombre d'unités"
                     value={docCount}
@@ -593,7 +269,7 @@ export default function TariffsPage() {
               </div>
 
               <p className="tz-inline-total">
-                <span>Estimation pour {formulaKey === "sea" ? cbm : formulaKey === "doc" || formulaKey === "tech" ? docCount : weight} {quantityUnit}</span>
+                <span>Estimation pour {quantity} {quantityUnit}</span>
                 <strong className="tabular-nums">{Math.round(estimate.amountFcfa).toLocaleString("fr-FR")} FCFA</strong>
               </p>
             </section>
@@ -658,25 +334,15 @@ export default function TariffsPage() {
             </div>
 
             <div className="tz-tabs tz-catalog-tabs">
-              {(
-                [
-                  { key: "chine", label: "Chine", flag: "cn", originName: "Chine" },
-                  { key: "dubai", label: "Dubaï", flag: "ae", originName: "Émirats Arabes Unis (Dubaï)" },
-                  { key: "maroc", label: "Maroc", flag: "ma", originName: "Maroc" },
-                  { key: "france", label: "France", flag: "fr", originName: "France" },
-                ] as const
-              ).map((hub) => (
+              {origins.map((country) => (
                 <button
-                  key={hub.key}
+                  key={country}
                   type="button"
-                  onClick={() => {
-                    setCatalogHub(hub.key);
-                    handleOriginChange(hub.originName);
-                  }}
-                  className={`tz-tab ${catalogHub === hub.key ? "active" : ""}`}
+                  onClick={() => handleOriginChange(country)}
+                  className={`tz-tab ${sameCountry(origin, country) ? "active" : ""}`}
                 >
-                  <CircularFlag code={hub.flag} size={18} />
-                  <span>{hub.label}</span>
+                  <CircularFlag countryName={country} size={18} />
+                  <span>{originShortLabel(country)}</span>
                 </button>
               ))}
             </div>
@@ -685,31 +351,19 @@ export default function TariffsPage() {
               <div key={group.route} className="tz-group">
                 <h3 className="tz-group-title">{group.route}</h3>
                 <ul className="tz-rates">
-                  {group.items.map((t) => {
-                    const isSea = t.shipping_mode_type === "SEA" || t.pricing_basis === "PER_CBM";
-                    const basis = String(t.pricing_basis);
-                    const unitLabel = basis === "PER_CBM" ? "m³" : basis === "PER_KG" ? "kg" : "unité";
-                    const name = (t.service_name || t.shipping_mode_name || "")
-                      .replace(/[\u{1F000}-\u{1FFFF}\u{2600}-\u{27BF}\u{FE0F}]/gu, "")
-                      .trim();
-                    return (
-                      <li key={t.id} className="tz-rate">
-                        {isSea ? <Ship size={17} strokeWidth={1.9} /> : <Plane size={17} strokeWidth={1.9} />}
-                        <span className="tz-rate-name">
-                          {name}
-                          <small>
-                            {t.estimated_days_min === t.estimated_days_max
-                              ? `${t.estimated_days_min} jours`
-                              : `${t.estimated_days_min} à ${t.estimated_days_max} jours`}
-                          </small>
-                        </span>
-                        <span className="tz-rate-price tabular-nums">
-                          {Math.round((t.price_per_unit_minor || 0) / 100).toLocaleString("fr-FR")} {t.currency || "FCFA"}
-                          <small>/ {unitLabel}</small>
-                        </span>
-                      </li>
-                    );
-                  })}
+                  {group.items.map((t) => (
+                    <li key={t.id} className="tz-rate">
+                      {isSeaTariff(t) ? <Ship size={17} strokeWidth={1.9} /> : <Plane size={17} strokeWidth={1.9} />}
+                      <span className="tz-rate-name">
+                        {tariffName(t)}
+                        {tariffDelay(t) && <small>{tariffDelay(t)}</small>}
+                      </span>
+                      <span className="tz-rate-price tabular-nums">
+                        {tariffRate(t).toLocaleString("fr-FR")} {t.currency || "FCFA"}
+                        <small>/ {tariffUnit(t)}</small>
+                      </span>
+                    </li>
+                  ))}
                 </ul>
               </div>
             ))}
@@ -738,6 +392,15 @@ export default function TariffsPage() {
         .tz-container {
           max-width: 1080px;
           margin: 0 auto;
+        }
+
+        .tz-empty {
+          margin: 0;
+          padding: 14px 16px;
+          border-radius: 14px;
+          background: var(--tz-tint);
+          color: var(--tz-muted);
+          font-size: 0.92rem;
         }
 
         .tz-header {

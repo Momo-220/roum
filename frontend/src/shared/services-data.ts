@@ -23,7 +23,7 @@ export interface OfficialTariff {
   shipping_mode_name: string;
   shipping_mode_type: "AIR" | "SEA";
   category_tag: string;
-  pricing_basis: "PER_KG" | "PER_CBM" | "PER_UNIT";
+  pricing_basis: "PER_KG" | "PER_CBM" | "PER_UNIT" | "FIXED";
   currency: string;
   price_per_unit_minor: number; // En centimes (ex: 1200000 = 12 000 FCFA)
   minimum_charge_minor?: number;

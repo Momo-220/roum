@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { ArrowLeft, ArrowRight, Check, Copy, Download, Plane, Printer, Ship } from "lucide-react";
@@ -8,7 +8,8 @@ import { CircularFlag } from "@/components/CircularFlag";
 import { GaugeControl } from "@/components/GaugeControl";
 import { ScrollReveal } from "@/components/ScrollReveal";
 import { WhatsAppButton } from "@/components/WhatsAppButton";
-import { getAdminDestinations, getSupportPhoneDigits, saveClientRequest } from "@/shared";
+import { getSupportPhoneDigits, saveClientRequest } from "@/shared";
+import { isSeaTariff, listDestinations, listOrigins, originShortLabel, sameCountry } from "@/shared/tariffCatalog";
 import { friendlyError, newUuid } from "@/shared/api";
 import { usePublicCatalog } from "@/shared/usePublicCatalog";
 import { siteText } from "@/shared/siteContent";
@@ -19,14 +20,6 @@ import {
   printOfficialReceipt,
   type RoumReceiptData,
 } from "@/utils/receiptPdf";
-
-const ORIGINS = [
-  { name: "Chine", label: "Chine", flag: "cn", match: ["chine"] },
-  { name: "Émirats Arabes Unis (Dubaï)", label: "Dubaï", flag: "ae", match: ["duba", "mirat"] },
-  { name: "Maroc", label: "Maroc", flag: "ma", match: ["maroc"] },
-  { name: "France", label: "France", flag: "fr", match: ["france"] },
-  { name: "Côte d'Ivoire", label: "Côte d'Ivoire", flag: "ci", match: ["ivoire"] },
-];
 
 const MODE_NAMES = { AIR: "Voie Aérienne (Avion)", SEA: "Voie Maritime (Bateau)" };
 
@@ -46,11 +39,9 @@ function positiveNumber(value: string | null, fallback: number): number {
 
 function SendParcelForm() {
   const searchParams = useSearchParams();
-  const { tariffs, settings } = usePublicCatalog();
+  const { tariffs, tariffsLoaded, settings } = usePublicCatalog();
 
-  const startOrigin = ORIGINS.find((hub) => hub.name === searchParams.get("depart"))?.name ?? "Chine";
-
-  const [origin, setOrigin] = useState(startOrigin);
+  const [origin, setOrigin] = useState(searchParams.get("depart") || "Chine");
   const [destination, setDestination] = useState(searchParams.get("arrivee") || "");
   const [mode, setMode] = useState<Mode>(searchParams.get("mode") === "SEA" ? "SEA" : "AIR");
   const [weight, setWeight] = useState(positiveNumber(searchParams.get("poids"), 10));
@@ -68,21 +59,26 @@ function SendParcelForm() {
   // Un double appui ou une coupure réseau ne crée jamais deux dossiers.
   const idempotencyKey = useRef(newUuid());
 
-  const destinations = getAdminDestinations(tariffs, origin);
-  const originKeys = ORIGINS.find((hub) => hub.name === origin)?.match ?? [];
+  // Départs et arrivées viennent des tarifs saisis dans l'admin (un nouveau trajet apparaît tout seul).
+  const origins = useMemo(() => listOrigins(tariffs), [tariffs]);
+  const destinations = useMemo(() => listDestinations(tariffs, origin), [tariffs, origin]);
   const seaAvailable = tariffs.some(
-    (tariff) =>
-      tariff.shipping_mode_type === "SEA" &&
-      originKeys.some((key) => (tariff.origin_country || "").toLowerCase().includes(key)),
+    (tariff) => sameCountry(tariff.origin_country, origin) && isSeaTariff(tariff),
   );
 
   useEffect(() => {
-    if (destinations.length > 0 && !destinations.includes(destination)) setDestination(destinations[0]!);
-  }, [destinations, destination]);
+    if (tariffsLoaded && origins.length > 0 && !origins.some((o) => sameCountry(o, origin))) setOrigin(origins[0]!);
+  }, [tariffsLoaded, origins, origin]);
 
   useEffect(() => {
-    if (tariffs.length > 0 && !seaAvailable) setMode("AIR");
-  }, [tariffs.length, seaAvailable]);
+    if (tariffsLoaded && destinations.length > 0 && !destinations.some((d) => sameCountry(d, destination))) {
+      setDestination(destinations[0]!);
+    }
+  }, [tariffsLoaded, destinations, destination]);
+
+  useEffect(() => {
+    if (tariffsLoaded && !seaAvailable) setMode("AIR");
+  }, [tariffsLoaded, seaAvailable]);
 
   const quantityLabel = `${mode === "SEA" ? `${volume} m³` : `${weight} kg`} · ${parcels} colis`;
 
@@ -214,16 +210,16 @@ function SendParcelForm() {
         <h2>Le trajet</h2>
         <span className="ev-label">Départ</span>
         <div className="ev-choices">
-          {ORIGINS.map((hub) => (
+          {origins.map((country) => (
             <button
-              key={hub.name}
+              key={country}
               type="button"
-              className={origin === hub.name ? "ev-choice active" : "ev-choice"}
-              aria-pressed={origin === hub.name}
-              onClick={() => setOrigin(hub.name)}
+              className={sameCountry(origin, country) ? "ev-choice active" : "ev-choice"}
+              aria-pressed={sameCountry(origin, country)}
+              onClick={() => setOrigin(country)}
             >
-              <CircularFlag code={hub.flag} size={18} />
-              <span>{hub.label}</span>
+              <CircularFlag countryName={country} size={18} />
+              <span>{originShortLabel(country)}</span>
             </button>
           ))}
         </div>
