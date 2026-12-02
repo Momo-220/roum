@@ -184,9 +184,8 @@ export function buildAdminQuotePaymentWhatsAppUrl(params: {
   goodsTotalFcfa?: number;
   shippingFeeFcfa?: number;
   totalAmountFcfa: number;
-  waveNumber?: string;
-  orangeNumber?: string;
-  moroccoRib?: string;
+  /** « Wave : 07 … », une ligne par moyen de paiement affiché aux clients. */
+  paymentLines?: string[];
   accessKey?: string | null;
 }): string {
   const paymentUrl = getPaymentPageUrl({ reference: params.reference, accessKey: params.accessKey });
@@ -213,9 +212,7 @@ export function buildAdminQuotePaymentWhatsAppUrl(params: {
     "Payez et envoyez votre preuve de paiement ici :",
     paymentUrl,
     "",
-    params.waveNumber && `Wave : ${params.waveNumber}`,
-    params.orangeNumber && `Orange Money : ${params.orangeNumber}`,
-    params.moroccoRib && `Compte Maroc : ${params.moroccoRib}`,
+    ...(params.paymentLines || []),
     "",
     "Dès que votre paiement est confirmé, vous recevez votre numéro de suivi.",
     REPLY_HINT,

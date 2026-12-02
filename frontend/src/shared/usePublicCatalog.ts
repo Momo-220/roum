@@ -12,10 +12,13 @@ import {
   type OfficialTariff,
 } from "./services-data";
 import { useLiveSync, type SyncStatus } from "./useLiveSync";
+import { cachePaymentMethods, getCachedPaymentMethods, type PaymentMethod } from "./paymentMethods";
 
 interface PublicCatalog {
   tariffs: OfficialTariff[];
   settings: Record<string, string>;
+  /** Moyens de paiement actifs, saisis par la direction : les mêmes côté transit et boutique. */
+  paymentMethods: PaymentMethod[];
   syncStatus: SyncStatus;
   /** Augmente à chaque changement du catalogue de Roum Boutique : la boutique recharge alors ses articles. */
   shopVersion: number;
@@ -31,11 +34,13 @@ const PublicCatalogContext = createContext<PublicCatalog | null>(null);
 export function PublicCatalogProvider({ children }: { children: ReactNode }) {
   const [tariffs, setTariffs] = useState<OfficialTariff[]>(DEFAULT_OFFICIAL_TARIFFS);
   const [settings, setSettings] = useState<Record<string, string>>(DEFAULT_COMPANY_SETTINGS);
+  const [paymentMethods, setPaymentMethods] = useState<PaymentMethod[]>([]);
   const [shopVersion, setShopVersion] = useState(0);
 
   useEffect(() => {
     setTariffs(getLiveTariffs());
     setSettings(getLiveCompanySettings());
+    setPaymentMethods(getCachedPaymentMethods());
   }, []);
 
   const { status } = useLiveSync({
@@ -52,9 +57,14 @@ export function PublicCatalogProvider({ children }: { children: ReactNode }) {
         }
         if (changed.includes("shop_catalog")) setShopVersion((v) => v + 1);
         if (changed.includes("settings")) {
-          const data = await apiRequest<{ settings: Record<string, string> }>("/api/v1/public/settings");
+          const data = await apiRequest<{ settings: Record<string, string>; paymentMethods?: PaymentMethod[] }>(
+            "/api/v1/public/settings"
+          );
           cachePublicCatalog({ settings: data.settings || {} });
           setSettings(getLiveCompanySettings());
+          const methods = Array.isArray(data.paymentMethods) ? data.paymentMethods : [];
+          cachePaymentMethods(methods);
+          setPaymentMethods(methods);
         }
         return true;
       } catch {
@@ -64,8 +74,8 @@ export function PublicCatalogProvider({ children }: { children: ReactNode }) {
   });
 
   const value = useMemo(
-    () => ({ tariffs, settings, syncStatus: status, shopVersion }),
-    [tariffs, settings, status, shopVersion]
+    () => ({ tariffs, settings, paymentMethods, syncStatus: status, shopVersion }),
+    [tariffs, settings, paymentMethods, status, shopVersion]
   );
   return createElement(PublicCatalogContext.Provider, { value }, children);
 }

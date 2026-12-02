@@ -12,6 +12,7 @@ import { siteText } from "@/shared/siteContent";
 import { WhatsAppButton } from "@/components/WhatsAppButton";
 import { ShopOrderSteps } from "@/components/shop/ShopOrderSteps";
 import { useShop } from "@/shared/useShop";
+import { PaymentMethodLogo, paymentAppKey, paymentLinkHref, type PaymentKind, type PaymentMethod } from "@/shared/paymentMethods";
 import { downloadShopTicket } from "@/utils/shopTicketPdf";
 import {
   colorSwatch,
@@ -28,48 +29,37 @@ import {
 interface PaymentAccount {
   id: string;
   label: string;
+  kind: PaymentKind;
   number: string;
   holder: string;
+  note: string;
   link?: string;
-  logo: string;
+  appKey: "wave" | "orange" | null;
+  /** Image du logo ; sans image, une pastille aux initiales s'affiche. */
+  logo: string | null;
+  method: PaymentMethod;
 }
 
+const BUILTIN_LOGO_FILES: Record<string, string> = {
+  wave: "/images/payments/wave.jpeg",
+  orange: "/images/payments/Orange%20money.png",
+  bank: "/images/payments/bank-transfer.png",
+};
+
 /** Les comptes saisis par la gérante dans Paramètres : rien d'inventé, rien d'automatique. */
-function paymentAccounts(settings: Record<string, string>): PaymentAccount[] {
-  const accounts: PaymentAccount[] = [];
-  const wave = settings.payment_wave_ci?.trim();
-  if (wave) {
-    const merchant = settings.payment_wave_merchant?.trim();
-    accounts.push({
-      id: "wave",
-      label: "Wave",
-      number: wave,
-      holder: settings.payment_wave_name?.trim() || "",
-      link: merchant ? (merchant.startsWith("http") ? merchant : `https://${merchant}`) : undefined,
-      logo: "/images/payments/wave.jpeg",
-    });
-  }
-  const orange = settings.payment_orange_money_ci?.trim();
-  if (orange) {
-    accounts.push({
-      id: "orange",
-      label: "Orange Money",
-      number: orange,
-      holder: settings.payment_orange_name?.trim() || "",
-      logo: "/images/payments/Orange%20money.png",
-    });
-  }
-  const rib = settings.payment_morocco_rib?.trim();
-  if (rib) {
-    accounts.push({
-      id: "morocco",
-      label: settings.payment_morocco_bank?.trim() || "Compte Maroc",
-      number: rib,
-      holder: settings.payment_morocco_holder?.trim() || "",
-      logo: "/images/payments/bank-transfer.png",
-    });
-  }
-  return accounts;
+function paymentAccounts(methods: PaymentMethod[]): PaymentAccount[] {
+  return methods.map((m) => ({
+    id: m.id,
+    label: m.name,
+    kind: m.kind,
+    number: m.accountNumber,
+    holder: m.accountHolder,
+    note: m.note,
+    link: paymentLinkHref(m.link),
+    appKey: paymentAppKey(m),
+    logo: m.logoUrl || (m.builtinLogo ? BUILTIN_LOGO_FILES[m.builtinLogo] || null : null),
+    method: m,
+  }));
 }
 
 /**
@@ -102,7 +92,7 @@ function readAsDataUrl(file: File): Promise<string> {
 function OrderView() {
   const { reference } = useParams<{ reference: string }>();
   const key = useSearchParams().get("key") || "";
-  const { settings } = usePublicCatalog();
+  const { settings, paymentMethods } = usePublicCatalog();
   const { catalog } = useShop();
   const [ticketBusy, setTicketBusy] = useState(false);
   const [preview, setPreview] = useState<string | null>(null);
@@ -115,7 +105,7 @@ function OrderView() {
   const [sendError, setSendError] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement | null>(null);
 
-  const accounts = useMemo(() => paymentAccounts(settings), [settings]);
+  const accounts = useMemo(() => paymentAccounts(paymentMethods), [paymentMethods]);
   const selected = accounts.find((a) => a.id === method) || accounts[0] || null;
   const pageUrl = typeof window !== "undefined" ? window.location.href : "";
 
@@ -141,8 +131,9 @@ function OrderView() {
     return () => clearInterval(timer);
   }, [load]);
 
+  // Si le moyen choisi vient d'être retiré par la boutique, on passe au premier encore proposé.
   useEffect(() => {
-    if (!method && accounts[0]) setMethod(accounts[0].id);
+    if (accounts[0] && !accounts.some((a) => a.id === method)) setMethod(accounts[0].id);
   }, [accounts, method]);
 
   const copy = (id: string, text: string) => {
@@ -304,7 +295,13 @@ function OrderView() {
                         className={`pm-option ${method === account.id ? "active" : ""}`}
                         onClick={() => setMethod(account.id)}
                       >
-                        <img className="pm-logo" src={account.logo} alt="" />
+                        {account.logo ? (
+                          <img className="pm-logo" src={account.logo} alt="" />
+                        ) : (
+                          <span className="pm-logo-fallback">
+                            <PaymentMethodLogo method={account.method} size={54} />
+                          </span>
+                        )}
                         <span className="pm-name">{account.label}</span>
                         <span className="pm-check" aria-hidden="true">
                           <Check size={12} strokeWidth={3} />
@@ -317,8 +314,8 @@ function OrderView() {
                     <div className="pm-detail">
                       <div className="pm-line">
                         <span className="pm-line-text">
-                          <small>{selected.id === "morocco" ? "RIB" : `Numéro ${selected.label}`}</small>
-                          <strong className={`pm-number ${selected.id === "morocco" ? "long" : ""}`}>{selected.number}</strong>
+                          <small>{selected.kind === "BANK" ? "RIB / IBAN" : `Numéro ${selected.label}`}</small>
+                          <strong className={`pm-number ${selected.kind === "BANK" ? "long" : ""}`}>{selected.number}</strong>
                           {selected.holder && <span className="pm-holder">{selected.holder}</span>}
                         </span>
                         <button type="button" className="od-mini" onClick={() => copy(selected.id, selected.number)} aria-label="Copier le numéro">
@@ -337,17 +334,26 @@ function OrderView() {
                         </button>
                       </div>
 
-                      {selected.id === "wave" && selected.link ? (
+                      {selected.link ? (
                         <>
-                          <a href={waveLink(selected.link, order.totalFcfa)} target="_blank" rel="noopener noreferrer" className="pm-wave">
-                            <img src={selected.logo} alt="" />
-                            <span>Payer avec Wave</span>
+                          <a
+                            href={selected.appKey === "wave" ? waveLink(selected.link, order.totalFcfa) : selected.link}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="pm-wave"
+                          >
+                            {selected.logo ? <img src={selected.logo} alt="" /> : <PaymentMethodLogo method={selected.method} size={40} />}
+                            <span>Payer avec {selected.label}</span>
                           </a>
-                          <p className="pm-note">Sur téléphone, l&apos;application Wave s&apos;ouvre directement. Sur ordinateur, scannez le QR code avec Wave.</p>
+                          <p className="pm-note">
+                            {selected.appKey === "wave"
+                              ? "Sur téléphone, l'application Wave s'ouvre directement. Sur ordinateur, scannez le QR code avec Wave."
+                              : "Le lien ouvre la page de paiement. Envoyez ensuite la capture ci-dessous."}
+                          </p>
                         </>
                       ) : (
                         <p className="pm-note">
-                          {selected.id === "morocco"
+                          {selected.kind === "BANK"
                             ? "Faites le virement depuis votre banque, puis envoyez le reçu ci-dessous."
                             : `Ouvrez ${selected.label}, envoyez le montant à ce numéro, puis faites une capture.`}
                         </p>
@@ -517,6 +523,7 @@ const ORDER_STYLES = `
   .pm-option.active { border-color: #2A1E17; box-shadow: inset 0 0 0 1px #2A1E17; background: #FFFFFF; }
   .pm-option:focus-visible { outline: 0; box-shadow: 0 0 0 3px rgba(107, 88, 68, 0.25); }
   .pm-logo { width: 54px; height: 54px; border-radius: 16px; object-fit: cover; box-shadow: 0 6px 14px -10px rgba(27, 20, 17, 0.5); }
+  .pm-logo-fallback { display: inline-flex; border-radius: 16px; box-shadow: 0 6px 14px -10px rgba(27, 20, 17, 0.5); }
   .pm-name { font-size: 0.92rem; font-weight: 700; }
   .pm-check {
     position: absolute; top: 10px; right: 10px; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px;

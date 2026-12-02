@@ -6,6 +6,7 @@ import { publicRouter } from "./routes/public";
 import { shopPublicRouter } from "./routes/shop";
 import { authRouter } from "./routes/auth";
 import { adminRouter } from "./routes/admin";
+import { paymentPublicRouter } from "./routes/payments";
 import type { Env } from "./types";
 
 /**
@@ -63,6 +64,10 @@ app.route("/api/v1/public", publicRouter);
 // Roum Boutique : catalogue, livraison, commandes et preuves de paiement
 app.route("/api/public/shop", shopPublicRouter);
 app.route("/api/v1/public/shop", shopPublicRouter);
+
+// Moyens de paiement de l'entreprise (liste et logos)
+app.route("/api/public/payment-methods", paymentPublicRouter);
+app.route("/api/v1/public/payment-methods", paymentPublicRouter);
 
 // Routes d'authentification
 app.route("/api/auth", authRouter);

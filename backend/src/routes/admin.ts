@@ -25,6 +25,7 @@ import {
 } from "../requests";
 import type { Env, UserSession } from "../types";
 import { shopAdminRouter } from "./shop";
+import { paymentAdminRouter } from "./payments";
 
 export const adminRouter = new Hono<{ Bindings: Env; Variables: { user: UserSession } }>();
 
@@ -2787,3 +2788,6 @@ adminRouter.delete("/site-images/:key", async (c) => {
 
 // Roum Boutique : articles, stock, livraison et commandes (session vérifiée plus haut)
 adminRouter.route("/shop", shopAdminRouter);
+
+// Moyens de paiement : ajout, logo, ordre et retrait (session vérifiée plus haut)
+adminRouter.route("/payment-methods", paymentAdminRouter);

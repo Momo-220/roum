@@ -73,6 +73,8 @@ import {
   Store,
 } from "lucide-react";
 import { AdminLogin } from "@/components/AdminLogin";
+import { PaymentMethodsManager } from "@/components/PaymentMethodsManager";
+import { PaymentMethodLogo, paymentMethodLines, type PaymentMethod } from "@/shared/paymentMethods";
 import { AssistantWorkspace } from "@/components/AssistantWorkspace";
 import { SiteContentEditor } from "@/components/SiteContentEditor";
 import { ShopAdmin } from "@/components/shop/ShopAdmin";
@@ -84,7 +86,6 @@ import { BillsIcon } from "@/components/icons/BillsIcon";
 import {
   WaveLogo,
   OrangeMoneyLogo,
-  CompteMarocLogo,
   BankBaciLogo,
   IbanLogo,
   ReceiptSealLogo,
@@ -236,13 +237,6 @@ function getShipmentPhase(status?: string): number {
     default:
       return 3;
   }
-}
-
-/** Le compte Maroc n'apparaît dans un devis que s'il est réellement renseigné. */
-function moroccoAccountLabel(settings: Record<string, string>): string | undefined {
-  const rib = (settings.payment_morocco_rib || "").trim();
-  if (!rib) return undefined;
-  return [settings.payment_morocco_bank, rib].filter(Boolean).join(" · ");
 }
 
 function getWhatsAppUrl(
@@ -789,8 +783,22 @@ export default function AdminPage() {
   const [allStatuses, setAllStatuses] = useState<any[]>([]);
   const [companySettings, setCompanySettings] = useState<Record<string, string>>(DEFAULT_COMPANY_SETTINGS);
   const [settingsSaved, setSettingsSaved] = useState(false);
-  const [editingPaymentCard, setEditingPaymentCard] = useState<string | null>(null);
-  const [backupSettings, setBackupSettings] = useState<Record<string, string> | null>(null);
+  // Moyens de paiement (base de données) : servent aux messages WhatsApp des devis et au tableau de bord.
+  const [paymentMethods, setPaymentMethods] = useState<PaymentMethod[]>([]);
+  useEffect(() => {
+    if (!token) return;
+    let cancelled = false;
+    apiRequest<{ paymentMethods: PaymentMethod[] }>("/api/admin/payment-methods", { token })
+      .then((data) => {
+        if (!cancelled) setPaymentMethods(data.paymentMethods || []);
+      })
+      .catch(() => {
+        // La carte des moyens de paiement affiche elle-même un message clair si la liste ne vient pas.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
 
   // Formulaire et état du changement de mot de passe de direction
   const [passwordForm, setPasswordForm] = useState({
@@ -873,27 +881,6 @@ export default function AdminPage() {
     } finally {
       setIsChangingPassword(false);
     }
-  };
-
-  const handleStartEditPaymentCard = (cardKey: string) => {
-    setBackupSettings({ ...companySettings });
-    setEditingPaymentCard(cardKey);
-  };
-
-  const handleCancelEditPaymentCard = () => {
-    if (backupSettings) {
-      setCompanySettings(backupSettings);
-    }
-    setEditingPaymentCard(null);
-  };
-
-  const handleSaveEditPaymentCard = async (cardKey: string, cardLabel: string) => {
-    const saved = await adminCall(
-      "/settings",
-      { method: "PUT", body: companySettings },
-      { scopes: [], success: `Coordonnées ${cardLabel} enregistrées avec succès !`, successTitle: "Moyens de Paiement" }
-    );
-    if (saved) setEditingPaymentCard(null);
   };
 
   // Notifications Toast Système Style Dashboard (Supprime les popups du navigateur)
@@ -2303,9 +2290,7 @@ export default function AdminPage() {
         goodsTotalFcfa: Number(adminQuoteForm.goods_fcfa) || 0,
         shippingFeeFcfa: Number(adminQuoteForm.shipping_fcfa) || 0,
         totalAmountFcfa: Number(adminQuoteForm.total_fcfa) || 0,
-        waveNumber: companySettings.payment_wave_ci,
-        orangeNumber: companySettings.payment_orange_money_ci,
-        moroccoRib: moroccoAccountLabel(companySettings),
+        paymentLines: paymentMethodLines(paymentMethods),
       });
       window.open(waUrl, "_blank", "noopener,noreferrer");
     }
@@ -4818,9 +4803,7 @@ export default function AdminPage() {
                                       goodsTotalFcfa: Number(r.total_goods_fcfa || 0),
                                       shippingFeeFcfa: Number(r.shipping_fee_fcfa || 0),
                                       totalAmountFcfa: Number(r.total_amount_fcfa || 0),
-                                      waveNumber: companySettings.payment_wave_ci,
-                                      orangeNumber: companySettings.payment_orange_money_ci,
-                                      moroccoRib: moroccoAccountLabel(companySettings),
+                                      paymentLines: paymentMethodLines(paymentMethods),
                                     })
                               }
                               onClick={(e) => {
@@ -4963,18 +4946,21 @@ export default function AdminPage() {
                     </span>
                   </div>
                   <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "6px", marginTop: "4px" }}>
-                    <div style={{ display: "inline-flex", alignItems: "center", gap: "5px", background: "#F0F9FF", padding: "3px 8px", borderRadius: "9999px", border: "1px solid #BAE6FD" }}>
-                      <WaveLogo size={16} />
-                      <span style={{ fontSize: "0.72rem", fontWeight: 700, color: "#0369A1" }}>Wave</span>
-                    </div>
-                    <div style={{ display: "inline-flex", alignItems: "center", gap: "5px", background: "#F6F0E6", padding: "3px 8px", borderRadius: "9999px", border: "1px solid #FFEDD5" }}>
-                      <OrangeMoneyLogo size={16} />
-                      <span style={{ fontSize: "0.72rem", fontWeight: 700, color: "#6B5844" }}>Orange</span>
-                    </div>
-                    <div style={{ display: "inline-flex", alignItems: "center", gap: "5px", background: "#F0FDF4", padding: "3px 8px", borderRadius: "9999px", border: "1px solid #BBF7D0" }}>
-                      <CompteMarocLogo size={16} />
-                      <span style={{ fontSize: "0.72rem", fontWeight: 700, color: "#15803D" }}>Compte Maroc</span>
-                    </div>
+                    {paymentMethods.filter((m) => m.active && m.accountNumber.trim()).length === 0 ? (
+                      <span style={{ fontSize: "0.76rem", color: "#6B7280" }}>Aucun moyen de paiement affiché pour l&apos;instant.</span>
+                    ) : (
+                      paymentMethods
+                        .filter((m) => m.active && m.accountNumber.trim())
+                        .map((m) => (
+                          <div
+                            key={m.id}
+                            style={{ display: "inline-flex", alignItems: "center", gap: "5px", background: "#FAF8F5", padding: "3px 8px", borderRadius: "9999px", border: "1px solid rgba(28, 25, 23, 0.1)" }}
+                          >
+                            <PaymentMethodLogo method={m} size={16} />
+                            <span style={{ fontSize: "0.72rem", fontWeight: 700, color: "var(--brown-dark)" }}>{m.name}</span>
+                          </div>
+                        ))
+                    )}
                   </div>
                   <div style={{ fontSize: "0.72rem", color: "#6B7280", marginTop: "6px" }}>
                     Comptes officiels synchronisés en direct sur le site public
@@ -7782,469 +7768,39 @@ export default function AdminPage() {
               </div>
             </div>
 
-            {/* CARTE 3 : COORDONNÉES DES DIFFÉRENTS MOYENS DE PAIEMENT & COMPTES DE TRANSIT */}
-            <div className="card-clean" style={{ padding: "26px", borderRadius: "20px", background: "#FFFFFF", border: "1px solid var(--border-light)" }}>
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "18px", borderBottom: "1px solid var(--border-light)", paddingBottom: "14px" }}>
-                <div>
-                  <h3 style={{ fontSize: "1.15rem", fontWeight: "800", color: "var(--brown-dark)", margin: "0 0 3px 0" }}>
-                    Comptes & Coordonnées des Moyens de Paiement
-                  </h3>
-                  <p style={{ fontSize: "0.8rem", color: "var(--text-muted)", margin: 0 }}>
-                    Paramétrez les comptes Mobile Money, coordonnées bancaires et devises pour l&apos;encaissement client.
-                  </p>
-                </div>
-                <span className="badge-clean badge-delivered" style={{ padding: "4px 10px", fontSize: "0.72rem" }}>
-                  Comptes Vérifiés
+            {/* Enregistre les cartes Identité et Entrepôts ci-dessus */}
+            <div style={{ marginTop: "-8px", display: "flex", alignItems: "center", justifyContent: "flex-end", gap: "12px" }}>
+              {settingsSaved && (
+                <span style={{ fontSize: "0.84rem", fontWeight: "600", color: "#16A34A", display: "inline-flex", alignItems: "center", gap: "6px" }}>
+                  <CheckCircle2 size={16} /> Informations enregistrées
                 </span>
-              </div>
-
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: "18px" }}>
-                {/* 1. Wave Côte d'Ivoire & Sénégal */}
-                {(() => {
-                  const isEditing = editingPaymentCard === "wave";
-                  return (
-                    <div
-                      style={{
-                        padding: isEditing ? "18px" : "12px 6px 20px 6px",
-                        background: isEditing ? "#FFFFFF" : "transparent",
-                        borderRadius: isEditing ? "16px" : "0",
-                        border: isEditing ? "1.5px solid var(--brown-dark)" : "none",
-                        borderBottom: isEditing ? "1.5px solid var(--brown-dark)" : "1px solid var(--border-light)",
-                        boxShadow: isEditing ? "0 8px 24px rgba(28, 25, 23, 0.08)" : "none",
-                        transition: "all 0.2s ease",
-                      }}
-                    >
-                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "14px" }}>
-                        <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                          <WaveLogo size={34} />
-                          <div>
-                            <div style={{ fontSize: "0.88rem", fontWeight: "800", color: "var(--brown-dark)" }}>
-                              Wave Côte d&apos;Ivoire & Sénégal
-                            </div>
-                            <span style={{ fontSize: "0.72rem", color: "var(--text-muted)", fontWeight: "600" }}>
-                              Sans Frais Client
-                            </span>
-                          </div>
-                        </div>
-                        {isEditing ? (
-                          <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                            <button
-                              type="button"
-                              onClick={handleCancelEditPaymentCard}
-                              className="btn btn-secondary"
-                              style={{
-                                padding: "5px 10px",
-                                fontSize: "0.74rem",
-                                fontWeight: "600",
-                                borderRadius: "8px",
-                                border: "1px solid var(--border-light)",
-                                cursor: "pointer",
-                              }}
-                            >
-                              Annuler
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleSaveEditPaymentCard("wave", "Wave")}
-                              className="btn btn-primary"
-                              style={{
-                                display: "inline-flex",
-                                alignItems: "center",
-                                gap: "4px",
-                                padding: "5px 12px",
-                                fontSize: "0.74rem",
-                                fontWeight: "700",
-                                borderRadius: "8px",
-                                cursor: "pointer",
-                              }}
-                            >
-                              <Check size={13} />
-                              Enregistrer
-                            </button>
-                          </div>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => handleStartEditPaymentCard("wave")}
-                            className="btn btn-secondary"
-                            style={{
-                              display: "inline-flex",
-                              alignItems: "center",
-                              justifyContent: "center",
-                              width: "32px",
-                              height: "32px",
-                              padding: 0,
-                              borderRadius: "8px",
-                              border: "1px solid var(--border-light)",
-                              background: "var(--bg-subtle)",
-                              cursor: "pointer",
-                              color: "var(--brown-dark)",
-                            }}
-                            title="Modifier ce compte Wave"
-                          >
-                            <Edit3 size={15} />
-                          </button>
-                        )}
-                      </div>
-                      <div style={{ display: "grid", gap: "10px" }}>
-                        <div>
-                          <label style={{ display: "block", fontSize: "0.74rem", color: "var(--text-secondary)", marginBottom: "3px", fontWeight: "600" }}>Numéro Compte Wave</label>
-                          <input
-                            type="text"
-                            readOnly={!isEditing}
-                            value={companySettings.payment_wave_ci || ""}
-                            onChange={(e) => setCompanySettings({ ...companySettings, payment_wave_ci: e.target.value })}
-                            className="input-clean"
-                            placeholder="+225 XX XX XX XX XX"
-                            style={{
-                              background: "#FFFFFF",
-                              cursor: isEditing ? "text" : "default",
-                            }}
-                          />
-                        </div>
-                        <div>
-                          <label style={{ display: "block", fontSize: "0.74rem", color: "var(--text-secondary)", marginBottom: "3px", fontWeight: "600" }}>Nom du Compte Wave</label>
-                          <input
-                            type="text"
-                            readOnly={!isEditing}
-                            value={companySettings.payment_wave_name || ""}
-                            onChange={(e) => setCompanySettings({ ...companySettings, payment_wave_name: e.target.value })}
-                            className="input-clean"
-                            placeholder="Nom du titulaire"
-                            style={{
-                              background: "#FFFFFF",
-                              cursor: isEditing ? "text" : "default",
-                            }}
-                          />
-                        </div>
-                        <div>
-                          <label style={{ display: "block", fontSize: "0.74rem", color: "var(--text-secondary)", marginBottom: "3px", fontWeight: "600" }}>Lien / QR Code Marchand</label>
-                          <input
-                            type="text"
-                            readOnly={!isEditing}
-                            value={companySettings.payment_wave_merchant || ""}
-                            onChange={(e) => setCompanySettings({ ...companySettings, payment_wave_merchant: e.target.value })}
-                            className="input-clean"
-                            placeholder="Lien marchand Wave (facultatif)"
-                            style={{
-                              background: "#FFFFFF",
-                              cursor: isEditing ? "text" : "default",
-                            }}
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })()}
-
-                {/* 2. Orange Money */}
-                {(() => {
-                  const isEditing = editingPaymentCard === "orange";
-                  return (
-                    <div
-                      style={{
-                        padding: isEditing ? "18px" : "12px 6px 20px 6px",
-                        background: isEditing ? "#FFFFFF" : "transparent",
-                        borderRadius: isEditing ? "16px" : "0",
-                        border: isEditing ? "1.5px solid var(--brown-dark)" : "none",
-                        borderBottom: isEditing ? "1.5px solid var(--brown-dark)" : "1px solid var(--border-light)",
-                        boxShadow: isEditing ? "0 8px 24px rgba(28, 25, 23, 0.08)" : "none",
-                        transition: "all 0.2s ease",
-                      }}
-                    >
-                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "14px" }}>
-                        <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                          <OrangeMoneyLogo size={34} />
-                          <div>
-                            <div style={{ fontSize: "0.88rem", fontWeight: "800", color: "var(--brown-dark)" }}>
-                              Orange Money (OM CI / UEMOA)
-                            </div>
-                            <span style={{ fontSize: "0.72rem", color: "var(--text-muted)", fontWeight: "600" }}>
-                              Code Marchand & Transfert
-                            </span>
-                          </div>
-                        </div>
-                        {isEditing ? (
-                          <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                            <button
-                              type="button"
-                              onClick={handleCancelEditPaymentCard}
-                              className="btn btn-secondary"
-                              style={{
-                                padding: "5px 10px",
-                                fontSize: "0.74rem",
-                                fontWeight: "600",
-                                borderRadius: "8px",
-                                border: "1px solid var(--border-light)",
-                                cursor: "pointer",
-                              }}
-                            >
-                              Annuler
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleSaveEditPaymentCard("orange", "Orange Money")}
-                              className="btn btn-primary"
-                              style={{
-                                display: "inline-flex",
-                                alignItems: "center",
-                                gap: "4px",
-                                padding: "5px 12px",
-                                fontSize: "0.74rem",
-                                fontWeight: "700",
-                                borderRadius: "8px",
-                                cursor: "pointer",
-                              }}
-                            >
-                              <Check size={13} />
-                              Enregistrer
-                            </button>
-                          </div>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => handleStartEditPaymentCard("orange")}
-                            className="btn btn-secondary"
-                            style={{
-                              display: "inline-flex",
-                              alignItems: "center",
-                              justifyContent: "center",
-                              width: "32px",
-                              height: "32px",
-                              padding: 0,
-                              borderRadius: "8px",
-                              border: "1px solid var(--border-light)",
-                              background: "var(--bg-subtle)",
-                              cursor: "pointer",
-                              color: "var(--brown-dark)",
-                            }}
-                            title="Modifier ce compte Orange Money"
-                          >
-                            <Edit3 size={15} />
-                          </button>
-                        )}
-                      </div>
-                      <div style={{ display: "grid", gap: "10px" }}>
-                        <div>
-                          <label style={{ display: "block", fontSize: "0.74rem", color: "var(--text-secondary)", marginBottom: "3px", fontWeight: "600" }}>Code Marchand OM / Numéro</label>
-                          <input
-                            type="text"
-                            readOnly={!isEditing}
-                            value={companySettings.payment_orange_money_ci || ""}
-                            onChange={(e) => setCompanySettings({ ...companySettings, payment_orange_money_ci: e.target.value })}
-                            className="input-clean"
-                            placeholder="+225 XX XX XX XX XX"
-                            style={{
-                              background: "#FFFFFF",
-                              cursor: isEditing ? "text" : "default",
-                            }}
-                          />
-                        </div>
-                        <div>
-                          <label style={{ display: "block", fontSize: "0.74rem", color: "var(--text-secondary)", marginBottom: "3px", fontWeight: "600" }}>Nom Enregistré Orange Money</label>
-                          <input
-                            type="text"
-                            readOnly={!isEditing}
-                            value={companySettings.payment_orange_name || ""}
-                            onChange={(e) => setCompanySettings({ ...companySettings, payment_orange_name: e.target.value })}
-                            className="input-clean"
-                            placeholder="Nom du titulaire"
-                            style={{
-                              background: "#FFFFFF",
-                              cursor: isEditing ? "text" : "default",
-                            }}
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })()}
-
-                {/* 3. Compte & Coordonnées Bancaires Maroc (Casablanca) */}
-                {(() => {
-                  const isEditing = editingPaymentCard === "morocco";
-                  return (
-                    <div
-                      style={{
-                        padding: isEditing ? "18px" : "12px 6px 20px 6px",
-                        background: isEditing ? "#FFFFFF" : "transparent",
-                        borderRadius: isEditing ? "16px" : "0",
-                        border: isEditing ? "1.5px solid var(--brown-dark)" : "none",
-                        borderBottom: isEditing ? "1.5px solid var(--brown-dark)" : "1px solid var(--border-light)",
-                        boxShadow: isEditing ? "0 8px 24px rgba(28, 25, 23, 0.08)" : "none",
-                        transition: "all 0.2s ease",
-                      }}
-                    >
-                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "14px" }}>
-                        <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                          <CircularFlag countryCode="MA" size={34} />
-                          <div>
-                            <div style={{ fontSize: "0.88rem", fontWeight: "800", color: "var(--brown-dark)" }}>
-                              Compte & Virement Maroc
-                            </div>
-                            <span style={{ fontSize: "0.72rem", color: "var(--text-muted)", fontWeight: "600" }}>
-                              Agence Casablanca · CIH / Attijariwafa
-                            </span>
-                          </div>
-                        </div>
-                        {isEditing ? (
-                          <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                            <button
-                              type="button"
-                              onClick={handleCancelEditPaymentCard}
-                              className="btn btn-secondary"
-                              style={{
-                                padding: "5px 10px",
-                                fontSize: "0.74rem",
-                                fontWeight: "600",
-                                borderRadius: "8px",
-                                border: "1px solid var(--border-light)",
-                                cursor: "pointer",
-                              }}
-                            >
-                              Annuler
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleSaveEditPaymentCard("morocco", "Compte Maroc")}
-                              className="btn btn-primary"
-                              style={{
-                                display: "inline-flex",
-                                alignItems: "center",
-                                gap: "4px",
-                                padding: "5px 12px",
-                                fontSize: "0.74rem",
-                                fontWeight: "700",
-                                borderRadius: "8px",
-                                cursor: "pointer",
-                              }}
-                            >
-                              <Check size={13} />
-                              Enregistrer
-                            </button>
-                          </div>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => handleStartEditPaymentCard("morocco")}
-                            className="btn btn-secondary"
-                            style={{
-                              display: "inline-flex",
-                              alignItems: "center",
-                              justifyContent: "center",
-                              width: "32px",
-                              height: "32px",
-                              padding: 0,
-                              borderRadius: "8px",
-                              border: "1px solid var(--border-light)",
-                              background: "var(--bg-subtle)",
-                              cursor: "pointer",
-                              color: "var(--brown-dark)",
-                            }}
-                            title="Modifier ce compte Maroc"
-                          >
-                            <Edit3 size={15} />
-                          </button>
-                        )}
-                      </div>
-                      <div style={{ display: "grid", gap: "10px" }}>
-                        <div>
-                          <label style={{ display: "block", fontSize: "0.74rem", color: "var(--text-secondary)", marginBottom: "3px", fontWeight: "600" }}>Établissement Bancaire au Maroc</label>
-                          <input
-                            type="text"
-                            readOnly={!isEditing}
-                            value={companySettings.payment_morocco_bank || ""}
-                            onChange={(e) => setCompanySettings({ ...companySettings, payment_morocco_bank: e.target.value })}
-                            className="input-clean"
-                            placeholder="Nom de la banque"
-                            style={{
-                              background: "#FFFFFF",
-                              cursor: isEditing ? "text" : "default",
-                            }}
-                          />
-                        </div>
-                        <div>
-                          <label style={{ display: "block", fontSize: "0.74rem", color: "var(--text-secondary)", marginBottom: "3px", fontWeight: "600" }}>Titulaire du Compte</label>
-                          <input
-                            type="text"
-                            readOnly={!isEditing}
-                            value={companySettings.payment_morocco_holder || ""}
-                            onChange={(e) => setCompanySettings({ ...companySettings, payment_morocco_holder: e.target.value })}
-                            className="input-clean"
-                            placeholder="Nom du titulaire"
-                            style={{
-                              background: "#FFFFFF",
-                              cursor: isEditing ? "text" : "default",
-                            }}
-                          />
-                        </div>
-                        <div>
-                          <label style={{ display: "block", fontSize: "0.74rem", color: "var(--text-secondary)", marginBottom: "3px", fontWeight: "600" }}>RIB Bancaire Marocain (24 chiffres)</label>
-                          <input
-                            type="text"
-                            readOnly={!isEditing}
-                            value={companySettings.payment_morocco_rib || ""}
-                            onChange={(e) => setCompanySettings({ ...companySettings, payment_morocco_rib: e.target.value })}
-                            className="input-clean"
-                            placeholder="RIB à 24 chiffres"
-                            style={{
-                              background: "#FFFFFF",
-                              cursor: isEditing ? "text" : "default",
-                            }}
-                          />
-                        </div>
-                        <div>
-                          <label style={{ display: "block", fontSize: "0.74rem", color: "var(--text-secondary)", marginBottom: "3px", fontWeight: "600" }}>Ville / Agence & Contact WhatsApp Maroc</label>
-                          <input
-                            type="text"
-                            readOnly={!isEditing}
-                            value={companySettings.payment_morocco_whatsapp || ""}
-                            onChange={(e) => setCompanySettings({ ...companySettings, payment_morocco_whatsapp: e.target.value })}
-                            className="input-clean"
-                            placeholder="Ville, agence et WhatsApp"
-                            style={{
-                              background: "#FFFFFF",
-                              cursor: isEditing ? "text" : "default",
-                            }}
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })()}
-              </div>
-
-              {/* Bouton d'Enregistrement Principal */}
-              <div style={{ marginTop: "24px", display: "flex", alignItems: "center", justifyContent: "flex-end", gap: "12px" }}>
-                {settingsSaved && (
-                  <span style={{ fontSize: "0.84rem", fontWeight: "600", color: "#16A34A", display: "inline-flex", alignItems: "center", gap: "6px" }}>
-                    <CheckCircle2 size={16} /> Paramètres & Comptes enregistrés avec succès
-                  </span>
-                )}
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const saved = await adminCall(
-                      "/settings",
-                      { method: "PUT", body: companySettings },
-                      {
-                        scopes: [],
-                        success: "Paramètres enregistrés : les clients voient déjà ces coordonnées.",
-                        successTitle: "Configuration",
-                      }
-                    );
-                    if (saved) {
-                      setSettingsSaved(true);
-                      setTimeout(() => setSettingsSaved(false), 3500);
+              )}
+              <button
+                type="button"
+                onClick={async () => {
+                  const saved = await adminCall(
+                    "/settings",
+                    { method: "PUT", body: companySettings },
+                    {
+                      scopes: [],
+                      success: "Paramètres enregistrés : les clients voient déjà ces coordonnées.",
+                      successTitle: "Configuration",
                     }
-                  }}
-                  className="btn btn-primary"
-                  style={{ padding: "11px 28px", fontSize: "0.92rem", borderRadius: "9999px", boxShadow: "0 4px 14px rgba(28, 25, 23, 0.25)" }}
-                >
-                  Enregistrer l&apos;ensemble des Paramètres
-                </button>
-              </div>
+                  );
+                  if (saved) {
+                    setSettingsSaved(true);
+                    setTimeout(() => setSettingsSaved(false), 3500);
+                  }
+                }}
+                className="btn btn-primary"
+                style={{ padding: "11px 28px", fontSize: "0.92rem", borderRadius: "9999px", boxShadow: "0 4px 14px rgba(28, 25, 23, 0.25)" }}
+              >
+                Enregistrer les informations ci-dessus
+              </button>
             </div>
+
+            {/* CARTE 3 : MOYENS DE PAIEMENT (liste libre gardée en base, logos compris) */}
+            <PaymentMethodsManager token={token} notify={triggerToast} onChange={setPaymentMethods} />
 
             {/* CARTE : E-MAIL DE CONNEXION DE LA DIRECTION */}
             <div className="card-clean" style={{ padding: "26px", borderRadius: "20px", background: "#FFFFFF", border: "1px solid var(--border-light)" }}>

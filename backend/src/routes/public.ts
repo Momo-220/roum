@@ -15,6 +15,7 @@ import {
   toPublicDossier,
 } from "../requests";
 import type { Env } from "../types";
+import { publicPaymentMethods } from "./payments";
 
 export const publicRouter = new Hono<{ Bindings: Env }>();
 
@@ -381,7 +382,8 @@ publicRouter.get("/settings", async (c) => {
     }
   }
 
-  return c.json({ settings: publicMap });
+  // Les moyens de paiement voyagent avec les réglages : une seule mise à jour pour toutes les pages.
+  return c.json({ settings: publicMap, paymentMethods: await publicPaymentMethods(c.env.DB) });
 });
 
 const MAX_PRODUCT_IMAGE_CHARS = 900_000;

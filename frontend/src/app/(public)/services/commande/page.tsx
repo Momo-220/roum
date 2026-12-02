@@ -29,12 +29,8 @@ import { newUuid, friendlyError } from "@/shared/api";
 import { useLiveSync } from "@/shared/useLiveSync";
 import { usePublicCatalog } from "@/shared/usePublicCatalog";
 import { saveClientRequest, fetchClientDossier, submitClientPaymentProof, getAdminDestinationsDetailed, findTariff, OfficialTariff, getTrackingPageUrl, decodeHtmlEntitiesText, convertToFcfa, getExchangeRates, getSupportPhoneDigits } from "@/shared";
-import {
-  WaveLogo,
-  OrangeMoneyLogo,
-  CompteMarocLogo,
-  openPaymentApp,
-} from "@/components/PaymentLogos";
+import { openPaymentApp } from "@/components/PaymentLogos";
+import { PaymentMethodLogo, paymentAppKey } from "@/shared/paymentMethods";
 import {
   RoumReceiptData,
   downloadOfficialReceiptPdf,
@@ -123,7 +119,7 @@ function CommandeFormContent() {
   const [copiedPay, setCopiedPay] = useState<string | null>(null);
 
   // Paramètres synchronisés avec la base de données
-  const { tariffs, settings } = usePublicCatalog();
+  const { tariffs, settings, paymentMethods } = usePublicCatalog();
   const agencyWaPhone =
     (settings.whatsapp_official_number || settings.whatsapp_support || "").replace(/\D/g, "") || "2250153638569";
 
@@ -396,64 +392,28 @@ function CommandeFormContent() {
   }, [productLink]);
 
   // Paiement & Reçu (Étape 2 Bis)
-  const [selectedPayMethod, setSelectedPayMethod] = useState<string>("wave");
+  const [selectedPayMethod, setSelectedPayMethod] = useState<string>("");
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
   const [receiptDataUrl, setReceiptDataUrl] = useState<string | null>(null);
   const [receiptFileName, setReceiptFileName] = useState<string>("");
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const activePaymentMethods = useMemo(() => {
-    const list: Array<{
-      id: string;
-      label: string;
-      type: string;
-      accountNumber: string;
-      accountHolder: string;
-      color: string;
-      copyValue: string;
-      logo: React.ReactNode;
-    }> = [];
-
-    // Un compte vidé dans l'administration disparaît du choix proposé au client.
-    const waveNum = settings.payment_wave_ci?.trim() || "";
-    if (waveNum) list.push({
-      id: "wave",
-      label: "Wave Mobile Money",
-      type: "Côte d'Ivoire & UEMOA (0% frais)",
-      accountNumber: waveNum,
-      accountHolder: settings.payment_wave_name?.trim() || "ROUM TRANSIT SARL",
-      color: "#1DC3EC",
-      copyValue: waveNum,
-      logo: <WaveLogo size={34} />,
-    });
-
-    const omNum = settings.payment_orange_money_ci?.trim() || "";
-    if (omNum) list.push({
-      id: "orange",
-      label: "Orange Money",
-      type: "Transfert direct",
-      accountNumber: omNum,
-      accountHolder: settings.payment_orange_name?.trim() || "ROUM TRANSIT INTERNATIONAL",
-      color: "#FF7900",
-      copyValue: omNum,
-      logo: <OrangeMoneyLogo size={34} />,
-    });
-
-    const moroccoBank = settings.payment_morocco_bank?.trim() || "CIH Bank / Attijariwafa Bank";
-    const moroccoRib = settings.payment_morocco_rib?.trim() || "";
-    if (moroccoRib) list.push({
-      id: "morocco",
-      label: moroccoBank,
-      type: "Virement bancaire Casablanca",
-      accountNumber: moroccoRib,
-      accountHolder: settings.payment_morocco_holder?.trim() || "ROUM TRANSIT MAROC",
-      color: "#0F294A",
-      copyValue: moroccoRib,
-      logo: <CompteMarocLogo size={34} />,
-    });
-
-    return list;
-  }, [settings]);
+  // Les moyens saisis par la direction dans Paramètres : un compte vidé ou masqué disparaît du choix.
+  const activePaymentMethods = useMemo(
+    () =>
+      paymentMethods.map((m) => ({
+        id: m.id,
+        label: m.name,
+        type: m.note,
+        kind: m.kind,
+        appKey: paymentAppKey(m),
+        accountNumber: m.accountNumber,
+        accountHolder: m.accountHolder,
+        copyValue: m.accountNumber,
+        logo: <PaymentMethodLogo method={m} size={34} />,
+      })),
+    [paymentMethods]
+  );
 
   useEffect(() => {
     if (activePaymentMethods.length > 0) {
@@ -1271,7 +1231,7 @@ function CommandeFormContent() {
                   )}
                   {activePaymentMethods.map((pm) => {
                     const isSelected = selectedPayMethod === pm.id;
-                    const isBankRib = pm.id === "morocco";
+                    const isBankRib = pm.kind === "BANK";
                     return (
                       <div
                         key={pm.id}
@@ -1283,16 +1243,17 @@ function CommandeFormContent() {
                           <div>
                             <div className="ios-pay-name">{pm.label}</div>
                             <div className="ios-pay-num mono">{pm.accountNumber}</div>
-                            <div style={{ fontSize: "0.72rem", color: "#8E8E93" }}>{pm.accountHolder}</div>
+                            {pm.accountHolder && <div style={{ fontSize: "0.72rem", color: "#8E8E93" }}>{pm.accountHolder}</div>}
+                            {pm.type && <div style={{ fontSize: "0.7rem", color: "#8E8E93" }}>{pm.type}</div>}
                           </div>
                         </div>
                         <div className="ios-pay-actions">
-                          {!isBankRib && (
+                          {pm.appKey && (
                             <button
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                openPaymentApp(pm.id, pm.copyValue);
+                                openPaymentApp(pm.appKey!, pm.copyValue);
                               }}
                               className="ios-open-app-pill"
                             >
